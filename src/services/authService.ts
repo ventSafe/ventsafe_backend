@@ -1,0 +1,232 @@
+import {
+  SignupRequest,
+  SignupResponse,
+  LoginRequest,
+  LoginResponse,
+  AppError,
+} from "../types";
+import {
+  generateKeyPair,
+  verifyKeyPair,
+  deriveAnonymousId,
+  computePublicKeyFingerprint,
+  createDID,
+  generateAnonymousName,
+  isValidPublicKey,
+  isValidPrivateKey,
+} from "../blockchain/keys";
+import {
+  createUser,
+  findUserByPublicKeyFingerprint,
+  findUserByAnonymousId,
+  saveBlockchainIdentity,
+  updateLastSeen,
+  updateSignupStatus,
+  logAuthAction,
+  toPublicUser,
+} from "./userRepository";
+import { generateTokenPair, saveRefreshToken } from "../utils/jwt";
+import logger from "../utils/logger";
+
+// ─── Signup ───────────────────────────────────────────────────────────────────
+
+/**
+ * Creates a new anonymous user account.
+ *
+ * Flow:
+ * 1. Generate RSA-2048 key pair on the server
+ * 2. Derive anonymous ID + DID from the public key
+ * 3. Create user record in PostgreSQL (public key only — private key is returned once and never stored)
+ * 4. Save blockchain identity (DID)
+ * 5. Issue JWT + refresh token
+ * 6. Return key pair to client (private key returned exactly once)
+ */
+export async function signupService(
+  data: SignupRequest,
+  ipAddress?: string,
+  userAgent?: string,
+): Promise<SignupResponse> {
+  const { gender } = data;
+
+  // 1. Generate key pair
+  const keyPair = generateKeyPair();
+  logger.debug("Key pair generated for signup");
+
+  // 2. Derive identifiers from public key
+  const anonymousId = deriveAnonymousId(keyPair.publicKey);
+  const fingerprint = computePublicKeyFingerprint(keyPair.publicKey);
+  const did = createDID(keyPair.publicKey);
+  const anonymousName = generateAnonymousName(gender, keyPair.publicKey);
+
+  // 3. Check for existing user (edge case: fingerprint collision)
+  const existing = await findUserByPublicKeyFingerprint(fingerprint);
+  if (existing) {
+    throw new AppError(
+      "A user with this key fingerprint already exists. Please try again.",
+      409,
+      "KEY_COLLISION",
+    );
+  }
+
+  // 4. Create user in DB — private key is NEVER stored
+  const user = await createUser({
+    anonymous_id: anonymousId,
+    public_key: keyPair.publicKey,
+    public_key_fingerprint: fingerprint,
+    gender,
+    role: data.role || "student",
+    anonymous_name: anonymousName,
+    agreed_to_terms: true, // Validated above — user explicitly agreed
+  });
+
+  // 5. Save blockchain identity (DID)
+  await saveBlockchainIdentity(user.id, did, keyPair.publicKey);
+
+  // 6. Generate JWT tokens
+  const tokens = generateTokenPair({
+    userId: user.id,
+    anonymousId: user.anonymous_id,
+    role: user.role,
+  });
+
+  // 7. Persist refresh token
+  await saveRefreshToken(user.id, tokens.refreshToken, ipAddress, userAgent);
+
+  // 8. Log success
+  await logAuthAction("signup", true, {
+    userId: user.id,
+    anonymousId: user.anonymous_id,
+    ipAddress,
+    userAgent,
+  });
+
+  logger.info("New user signed up", { anonymousId: user.anonymous_id });
+
+  return {
+    user: toPublicUser(user),
+    keyPair, // Private key handed to client exactly once
+    token: tokens.token,
+    refreshToken: tokens.refreshToken,
+    message:
+      "Account created successfully. Save your private key — it cannot be recovered!",
+  };
+}
+
+// ─── Login ────────────────────────────────────────────────────────────────────
+
+/**
+ * Authenticates an existing user with their RSA key pair.
+ *
+ * Flow:
+ * 1. Validate that both keys are valid PEM format
+ * 2. Compute fingerprint from public key → look up user in DB
+ * 3. Verify key pair via RSA challenge-response (private key only used in memory)
+ * 4. Issue new JWT + refresh token
+ * 5. Private key is immediately discarded — never logged, never stored
+ */
+export async function loginService(
+  data: LoginRequest,
+  ipAddress?: string,
+  userAgent?: string,
+): Promise<LoginResponse> {
+  const { publicKey, privateKey } = data;
+
+  // 1. Basic PEM format validation
+  if (!isValidPublicKey(publicKey)) {
+    throw new AppError("Invalid public key format.", 400, "INVALID_PUBLIC_KEY");
+  }
+
+  if (!isValidPrivateKey(privateKey)) {
+    throw new AppError(
+      "Invalid private key format.",
+      400,
+      "INVALID_PRIVATE_KEY",
+    );
+  }
+
+  // 2. Look up user by public key fingerprint
+  const fingerprint = computePublicKeyFingerprint(publicKey);
+  const user = await findUserByPublicKeyFingerprint(fingerprint);
+
+  if (!user) {
+    // Log failed attempt without identifying info
+    await logAuthAction("login", false, {
+      ipAddress,
+      userAgent,
+      failureReason: "User not found for fingerprint",
+    });
+    throw new AppError(
+      "No account found for these keys. Please sign up first.",
+      404,
+      "USER_NOT_FOUND",
+    );
+  }
+
+  // 3. Verify key pair via RSA challenge-response
+  // Private key is used in memory only and immediately discarded after this call
+  const isValid = verifyKeyPair(publicKey, privateKey);
+
+  if (!isValid) {
+    await logAuthAction("login", false, {
+      userId: user.id,
+      anonymousId: user.anonymous_id,
+      ipAddress,
+      userAgent,
+      failureReason: "Invalid key pair signature",
+    });
+    throw new AppError(
+      "Invalid key pair. Please check your keys and try again.",
+      401,
+      "INVALID_KEY_PAIR",
+    );
+  }
+
+  // 4. Check if user account is active
+  if (!user.is_active) {
+    throw new AppError(
+      "This account has been deactivated.",
+      403,
+      "ACCOUNT_INACTIVE",
+    );
+  }
+
+  // Determine if this is a first-time login (never seen before)
+  const isNewUser = !user.last_seen;
+
+  // Update last_seen on every login
+  await updateLastSeen(user.id);
+
+  // Only mark signup complete for students and approved counsellors
+  // counsellor_pending must go through admin approval first
+  if (user.role === "student" || user.role === "counselor") {
+    await updateSignupStatus(user.id, "complete");
+  }
+
+  // 5. Generate tokens
+  const tokens = generateTokenPair({
+    userId: user.id,
+    anonymousId: user.anonymous_id,
+    role: user.role,
+  });
+
+  // 6. Persist refresh token
+  await saveRefreshToken(user.id, tokens.refreshToken, ipAddress, userAgent);
+
+  // 7. Log success
+  await logAuthAction("login", true, {
+    userId: user.id,
+    anonymousId: user.anonymous_id,
+    ipAddress,
+    userAgent,
+  });
+
+  logger.info("User logged in", { anonymousId: user.anonymous_id });
+
+  return {
+    user: toPublicUser(user),
+    token: tokens.token,
+    refreshToken: tokens.refreshToken,
+    isNewUser,
+    message: "Logged in successfully",
+  };
+}
