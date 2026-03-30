@@ -222,6 +222,344 @@ const migrations = [
   `CREATE TRIGGER update_posts_updated_at
    BEFORE UPDATE ON posts
    FOR EACH ROW EXECUTE FUNCTION update_updated_at_column()`,
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // PASTE THESE INTO YOUR migrations ARRAY IN src/config/migrate.ts
+  // Add them BEFORE the closing ]; of the migrations array
+  // All statements are safe — they use IF NOT EXISTS / ADD COLUMN IF NOT EXISTS
+  // ─────────────────────────────────────────────────────────────────────────────
+
+  // ─── Fix posts table: rename support_count → likes_count ─────────────────
+  // support_count was ambiguous. likes_count is clear.
+  // SAFE: uses IF EXISTS so it only runs once.
+  `DO $$
+   BEGIN
+     IF EXISTS (
+       SELECT 1 FROM information_schema.columns
+       WHERE table_name = 'posts' AND column_name = 'support_count'
+     ) AND NOT EXISTS (
+       SELECT 1 FROM information_schema.columns
+       WHERE table_name = 'posts' AND column_name = 'likes_count'
+     ) THEN
+       ALTER TABLE posts RENAME COLUMN support_count TO likes_count;
+     END IF;
+   END $$`,
+
+  // Add likes_count if somehow it was never added (new DB case)
+  `ALTER TABLE posts ADD COLUMN IF NOT EXISTS likes_count INTEGER NOT NULL DEFAULT 0`,
+
+  // Add dislikes_count to posts (students/counsellors can dislike a post)
+  `ALTER TABLE posts ADD COLUMN IF NOT EXISTS dislikes_count INTEGER NOT NULL DEFAULT 0`,
+
+  // ─── Post likes table ─────────────────────────────────────────────────────
+  // Tracks who liked which post. Toggle: insert = like, delete = unlike.
+  `CREATE TABLE IF NOT EXISTS post_likes (
+    id         UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    post_id    UUID NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    user_id    UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT post_likes_unique UNIQUE (post_id, user_id)
+  )`,
+
+  `CREATE INDEX IF NOT EXISTS idx_post_likes_post_id ON post_likes(post_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_post_likes_user_id ON post_likes(user_id)`,
+
+  // ─── Post dislikes table ──────────────────────────────────────────────────
+  // Separate from likes. A user can like OR dislike, not both.
+  `CREATE TABLE IF NOT EXISTS post_dislikes (
+    id         UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    post_id    UUID NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    user_id    UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT post_dislikes_unique UNIQUE (post_id, user_id)
+  )`,
+
+  `CREATE INDEX IF NOT EXISTS idx_post_dislikes_post_id ON post_dislikes(post_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_post_dislikes_user_id ON post_dislikes(user_id)`,
+
+  // ─── Post reposts table ───────────────────────────────────────────────────
+  // A repost = sharing someone else's post to your own feed.
+  // reposts_count on posts table stays in sync.
+  `CREATE TABLE IF NOT EXISTS post_reposts (
+    id         UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    post_id    UUID NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    user_id    UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT post_reposts_unique UNIQUE (post_id, user_id)
+  )`,
+
+  `CREATE INDEX IF NOT EXISTS idx_post_reposts_post_id ON post_reposts(post_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_post_reposts_user_id ON post_reposts(user_id)`,
+
+  // ─── Post reports table ───────────────────────────────────────────────────
+  // Any user can report a post. Admin reviews flagged posts.
+  `CREATE TABLE IF NOT EXISTS post_reports (
+    id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    post_id     UUID NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    reporter_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    reason      TEXT NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT post_reports_unique UNIQUE (post_id, reporter_id)
+  )`,
+
+  `CREATE INDEX IF NOT EXISTS idx_post_reports_post_id ON post_reports(post_id)`,
+
+  // ─── Comments table ───────────────────────────────────────────────────────
+  // comments_count on posts table stays in sync via triggers below.
+  // Permission rules (enforced in app logic, not DB):
+  //   - Students can only comment on counsellor posts (not other student posts)
+  //   - Anyone can comment on their own post
+  //   - Counsellors can comment on any post
+  `CREATE TABLE IF NOT EXISTS comments (
+    id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    post_id     UUID NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    author_id   UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    content     TEXT NOT NULL CHECK (char_length(content) BETWEEN 1 AND 2000),
+    likes_count INTEGER NOT NULL DEFAULT 0,
+    is_flagged  BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+
+  `CREATE INDEX IF NOT EXISTS idx_comments_post_id   ON comments(post_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_comments_author_id ON comments(author_id)`,
+
+  // ─── Comment likes table ──────────────────────────────────────────────────
+  // Toggle: insert = like, delete = unlike.
+  // likes_count on comments table stays in sync.
+  `CREATE TABLE IF NOT EXISTS comment_likes (
+    id         UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    comment_id UUID NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
+    user_id    UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT comment_likes_unique UNIQUE (comment_id, user_id)
+  )`,
+
+  `CREATE INDEX IF NOT EXISTS idx_comment_likes_comment_id ON comment_likes(comment_id)`,
+
+  // ─── Comment reports table ────────────────────────────────────────────────
+  `CREATE TABLE IF NOT EXISTS comment_reports (
+    id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    comment_id  UUID NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
+    reporter_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    reason      TEXT NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT comment_reports_unique UNIQUE (comment_id, reporter_id)
+  )`,
+
+  `CREATE INDEX IF NOT EXISTS idx_comment_reports_comment_id ON comment_reports(comment_id)`,
+
+  // ─── Follows table ────────────────────────────────────────────────────────
+  // Students follow counsellors only (enforced in app logic).
+  // Used for:
+  //   1. Privacy level "following_counsellors" — counsellors the author follows
+  //      can see the post
+  //   2. Chat restriction — students can only chat with followed counsellors
+  //   3. The Follow/Unfollow button on the counsellor strip in vent-space
+  `CREATE TABLE IF NOT EXISTS follows (
+    id           UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    follower_id  UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    following_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT follows_unique UNIQUE (follower_id, following_id),
+    CONSTRAINT follows_no_self CHECK (follower_id != following_id)
+  )`,
+
+  `CREATE INDEX IF NOT EXISTS idx_follows_follower   ON follows(follower_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_follows_following  ON follows(following_id)`,
+
+  // ─── Resources table ──────────────────────────────────────────────────────
+  // Only counsellors can CREATE resources (enforced in app logic).
+  // Both students and counsellors can view, like, dislike, report.
+  `CREATE TABLE IF NOT EXISTS resources (
+    id             UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    author_id      UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title          VARCHAR(300) NOT NULL,
+    content        TEXT NOT NULL,
+    excerpt        VARCHAR(500),
+    category       VARCHAR(50) NOT NULL
+                     CHECK (category IN (
+                       'anxiety','depression','academic','financial',
+                       'relationships','family','health','crisis','general'
+                     )),
+    is_pinned      BOOLEAN NOT NULL DEFAULT FALSE,
+    is_published   BOOLEAN NOT NULL DEFAULT TRUE,
+    view_count     INTEGER NOT NULL DEFAULT 0,
+    likes_count    INTEGER NOT NULL DEFAULT 0,
+    dislikes_count INTEGER NOT NULL DEFAULT 0,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+
+  `CREATE INDEX IF NOT EXISTS idx_resources_author_id ON resources(author_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_resources_category  ON resources(category)`,
+  `CREATE INDEX IF NOT EXISTS idx_resources_is_pinned ON resources(is_pinned)`,
+
+  // ─── Resource reactions table ─────────────────────────────────────────────
+  // One row per user per resource. reaction = 'like' | 'dislike'.
+  // Can toggle: like → dislike, dislike → like, or remove.
+  `CREATE TABLE IF NOT EXISTS resource_reactions (
+    id           UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    resource_id  UUID NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
+    user_id      UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    reaction     VARCHAR(10) NOT NULL CHECK (reaction IN ('like', 'dislike')),
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT resource_reactions_unique UNIQUE (resource_id, user_id)
+  )`,
+
+  `CREATE INDEX IF NOT EXISTS idx_resource_reactions_resource_id ON resource_reactions(resource_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_resource_reactions_user_id     ON resource_reactions(user_id)`,
+
+  // ─── Resource views table ─────────────────────────────────────────────────
+  // One row per viewer per resource (unique — no duplicates).
+  // Counsellors can see view stats for their own articles.
+  `CREATE TABLE IF NOT EXISTS resource_views (
+    id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    resource_id UUID NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
+    viewer_id   UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    viewed_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT resource_views_unique UNIQUE (resource_id, viewer_id)
+  )`,
+
+  `CREATE INDEX IF NOT EXISTS idx_resource_views_resource_id ON resource_views(resource_id)`,
+
+  // ─── Resource reports table ───────────────────────────────────────────────
+  `CREATE TABLE IF NOT EXISTS resource_reports (
+    id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    resource_id UUID NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
+    reporter_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    reason      TEXT NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT resource_reports_unique UNIQUE (resource_id, reporter_id)
+  )`,
+
+  `CREATE INDEX IF NOT EXISTS idx_resource_reports_resource_id ON resource_reports(resource_id)`,
+
+  // ─── DB Triggers: keep counter columns in sync automatically ─────────────
+  // Instead of doing manual UPDATE in every service function,
+  // these triggers keep counts accurate even if rows are inserted/deleted
+  // from outside the app (e.g. admin tools, tests).
+
+  // Function: recalculate posts.likes_count
+  `CREATE OR REPLACE FUNCTION sync_post_likes_count()
+   RETURNS TRIGGER AS $$
+   BEGIN
+     IF TG_OP = 'INSERT' THEN
+       UPDATE posts SET likes_count = likes_count + 1 WHERE id = NEW.post_id;
+     ELSIF TG_OP = 'DELETE' THEN
+       UPDATE posts SET likes_count = GREATEST(likes_count - 1, 0) WHERE id = OLD.post_id;
+     END IF;
+     RETURN NULL;
+   END;
+   $$ LANGUAGE plpgsql`,
+
+  `DROP TRIGGER IF EXISTS trg_post_likes_count ON post_likes`,
+  `CREATE TRIGGER trg_post_likes_count
+   AFTER INSERT OR DELETE ON post_likes
+   FOR EACH ROW EXECUTE FUNCTION sync_post_likes_count()`,
+
+  // Function: recalculate posts.dislikes_count
+  `CREATE OR REPLACE FUNCTION sync_post_dislikes_count()
+   RETURNS TRIGGER AS $$
+   BEGIN
+     IF TG_OP = 'INSERT' THEN
+       UPDATE posts SET dislikes_count = dislikes_count + 1 WHERE id = NEW.post_id;
+     ELSIF TG_OP = 'DELETE' THEN
+       UPDATE posts SET dislikes_count = GREATEST(dislikes_count - 1, 0) WHERE id = OLD.post_id;
+     END IF;
+     RETURN NULL;
+   END;
+   $$ LANGUAGE plpgsql`,
+
+  `DROP TRIGGER IF EXISTS trg_post_dislikes_count ON post_dislikes`,
+  `CREATE TRIGGER trg_post_dislikes_count
+   AFTER INSERT OR DELETE ON post_dislikes
+   FOR EACH ROW EXECUTE FUNCTION sync_post_dislikes_count()`,
+
+  // Function: recalculate posts.reposts_count
+  `CREATE OR REPLACE FUNCTION sync_post_reposts_count()
+   RETURNS TRIGGER AS $$
+   BEGIN
+     IF TG_OP = 'INSERT' THEN
+       UPDATE posts SET reposts_count = reposts_count + 1 WHERE id = NEW.post_id;
+     ELSIF TG_OP = 'DELETE' THEN
+       UPDATE posts SET reposts_count = GREATEST(reposts_count - 1, 0) WHERE id = OLD.post_id;
+     END IF;
+     RETURN NULL;
+   END;
+   $$ LANGUAGE plpgsql`,
+
+  `DROP TRIGGER IF EXISTS trg_post_reposts_count ON post_reposts`,
+  `CREATE TRIGGER trg_post_reposts_count
+   AFTER INSERT OR DELETE ON post_reposts
+   FOR EACH ROW EXECUTE FUNCTION sync_post_reposts_count()`,
+
+  // Function: recalculate posts.comments_count
+  `CREATE OR REPLACE FUNCTION sync_post_comments_count()
+   RETURNS TRIGGER AS $$
+   BEGIN
+     IF TG_OP = 'INSERT' THEN
+       UPDATE posts SET comments_count = comments_count + 1 WHERE id = NEW.post_id;
+     ELSIF TG_OP = 'DELETE' THEN
+       UPDATE posts SET comments_count = GREATEST(comments_count - 1, 0) WHERE id = OLD.post_id;
+     END IF;
+     RETURN NULL;
+   END;
+   $$ LANGUAGE plpgsql`,
+
+  `DROP TRIGGER IF EXISTS trg_post_comments_count ON comments`,
+  `CREATE TRIGGER trg_post_comments_count
+   AFTER INSERT OR DELETE ON comments
+   FOR EACH ROW EXECUTE FUNCTION sync_post_comments_count()`,
+
+  // Function: recalculate comments.likes_count
+  `CREATE OR REPLACE FUNCTION sync_comment_likes_count()
+   RETURNS TRIGGER AS $$
+   BEGIN
+     IF TG_OP = 'INSERT' THEN
+       UPDATE comments SET likes_count = likes_count + 1 WHERE id = NEW.comment_id;
+     ELSIF TG_OP = 'DELETE' THEN
+       UPDATE comments SET likes_count = GREATEST(likes_count - 1, 0) WHERE id = OLD.comment_id;
+     END IF;
+     RETURN NULL;
+   END;
+   $$ LANGUAGE plpgsql`,
+
+  `DROP TRIGGER IF EXISTS trg_comment_likes_count ON comment_likes`,
+  `CREATE TRIGGER trg_comment_likes_count
+   AFTER INSERT OR DELETE ON comment_likes
+   FOR EACH ROW EXECUTE FUNCTION sync_comment_likes_count()`,
+
+  // Function: recalculate resources.likes_count and dislikes_count
+  `CREATE OR REPLACE FUNCTION sync_resource_reaction_counts()
+   RETURNS TRIGGER AS $$
+   DECLARE
+     rid UUID;
+   BEGIN
+     rid := COALESCE(NEW.resource_id, OLD.resource_id);
+     UPDATE resources SET
+       likes_count    = (SELECT COUNT(*) FROM resource_reactions WHERE resource_id = rid AND reaction = 'like'),
+       dislikes_count = (SELECT COUNT(*) FROM resource_reactions WHERE resource_id = rid AND reaction = 'dislike')
+     WHERE id = rid;
+     RETURN NULL;
+   END;
+   $$ LANGUAGE plpgsql`,
+
+  `DROP TRIGGER IF EXISTS trg_resource_reaction_counts ON resource_reactions`,
+  `CREATE TRIGGER trg_resource_reaction_counts
+   AFTER INSERT OR UPDATE OR DELETE ON resource_reactions
+   FOR EACH ROW EXECUTE FUNCTION sync_resource_reaction_counts()`,
+
+  // ─── updated_at triggers for new tables ──────────────────────────────────
+  `DROP TRIGGER IF EXISTS update_comments_updated_at ON comments`,
+  `CREATE TRIGGER update_comments_updated_at
+   BEFORE UPDATE ON comments
+   FOR EACH ROW EXECUTE FUNCTION update_updated_at_column()`,
+
+  `DROP TRIGGER IF EXISTS update_resources_updated_at ON resources`,
+  `CREATE TRIGGER update_resources_updated_at
+   BEFORE UPDATE ON resources
+   FOR EACH ROW EXECUTE FUNCTION update_updated_at_column()`,
 ];
 
 export async function runMigrations(): Promise<void> {

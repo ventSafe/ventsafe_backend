@@ -322,3 +322,223 @@ export interface CounsellorApplicationView {
   anonymousId: string;
   gender: "male" | "female";
 }
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PASTE THESE AT THE BOTTOM of src/types/index.ts
+// ─────────────────────────────────────────────────────────────────────────────
+
+// ─── Post Types ───────────────────────────────────────────────────────────────
+
+export type PostPrivacy =
+  | 'private'
+  | 'following_counsellors'
+  | 'all_counsellors'
+  | 'public';
+
+export type PostCategory =
+  | 'general'
+  | 'academic_pressure'
+  | 'financial_stress'
+  | 'relationships'
+  | 'family_issues'
+  | 'health_concerns'
+  | 'career_anxiety'
+  | 'loneliness';
+
+export type AiRiskLevel = 'low' | 'moderate' | 'high' | 'critical';
+export type MoodValue = 'very-bad' | 'bad' | 'neutral' | 'good' | 'very-good';
+
+export interface Post {
+  id: string;
+  user_id: string;
+  content: string;
+  category: PostCategory;
+  privacy: PostPrivacy;
+  intensity_level: number;
+  is_anonymous: boolean;
+  comments_count: number;
+  likes_count: number;       // renamed from support_count — DB migration handles it
+  dislikes_count: number;    // new column
+  reposts_count: number;
+  view_count: number;
+  ai_risk_level: AiRiskLevel;
+  ai_mood: MoodValue | null;
+  is_flagged: boolean;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface CreatePostPayload {
+  content: string;
+  category: PostCategory;
+  privacy: PostPrivacy;
+  intensity_level?: number;
+}
+
+// PostView = what the API returns to the client.
+// Includes author info, viewer's current reaction state, and repost context.
+export interface PostView {
+  id: string;
+  content: string;
+  category: PostCategory;
+  privacy: PostPrivacy;
+  intensity_level: number;
+  ai_risk_level: AiRiskLevel;
+  ai_mood: MoodValue | null;
+  comments_count: number;
+  likes_count: number;        // number of likes this post has
+  dislikes_count: number;     // number of dislikes this post has
+  reposts_count: number;
+  is_flagged: boolean;
+  created_at: string;
+  // Author
+  author_id: string;
+  author_name: string;
+  author_role: 'student' | 'counselor';
+  author_tier: 'volunteer' | 'professional' | null;
+  // Viewer's current reaction (so the UI can show the correct button state)
+  viewer_has_liked: boolean;
+  viewer_has_disliked: boolean;
+  viewer_has_reposted: boolean;
+  // If this post appears in the feed as a repost (not directly posted)
+  reposted_by_name?: string;
+  reposted_by_id?: string;
+  reposted_at?: string;
+}
+
+// ─── Comment Types ────────────────────────────────────────────────────────────
+
+export interface Comment {
+  id: string;
+  post_id: string;
+  author_id: string;
+  content: string;
+  likes_count: number;
+  is_flagged: boolean;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface CommentView {
+  id: string;
+  post_id: string;
+  content: string;
+  likes_count: number;
+  created_at: string;
+  author_id: string;
+  author_name: string;
+  author_role: 'student' | 'counselor';
+  author_tier: 'volunteer' | 'professional' | null;
+  viewer_has_liked: boolean;
+}
+
+export interface CreateCommentPayload {
+  postId: string;
+  content: string;
+}
+
+// ─── Resource Types ───────────────────────────────────────────────────────────
+
+export type ResourceCategory =
+  | 'anxiety'
+  | 'depression'
+  | 'academic'
+  | 'financial'
+  | 'relationships'
+  | 'family'
+  | 'health'
+  | 'crisis'
+  | 'general';
+
+export interface Resource {
+  id: string;
+  author_id: string;
+  title: string;
+  content: string;
+  excerpt: string | null;
+  category: ResourceCategory;
+  is_pinned: boolean;
+  is_published: boolean;
+  view_count: number;
+  likes_count: number;
+  dislikes_count: number;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface ResourceView {
+  id: string;
+  title: string;
+  content: string;
+  excerpt: string | null;
+  category: ResourceCategory;
+  is_pinned: boolean;
+  view_count: number;
+  likes_count: number;
+  dislikes_count: number;
+  created_at: string;
+  author_id: string;
+  author_name: string;
+  author_tier: 'volunteer' | 'professional' | null;
+  viewer_reaction: 'like' | 'dislike' | null;
+}
+
+export interface CreateResourcePayload {
+  title: string;
+  content: string;
+  excerpt?: string;
+  category: ResourceCategory;
+}
+
+export interface UpdateResourcePayload {
+  title?: string;
+  content?: string;
+  excerpt?: string;
+  category?: ResourceCategory;
+  is_published?: boolean;
+}
+
+// ─── Follow Types ─────────────────────────────────────────────────────────────
+
+export interface Follow {
+  id: string;
+  follower_id: string;
+  following_id: string;
+  created_at: Date;
+}
+
+// Used by the /counsellors/online endpoint and the counsellor strip in vent-space
+export interface CounsellorPublicProfile {
+  id: string;
+  anonymous_name: string;
+  tier: 'volunteer' | 'professional';
+  specialisations: string[];
+  is_online: boolean;
+  is_following: boolean;  // from THIS viewer's perspective
+  follower_count: number;
+}
+
+// ─── Mood Types ───────────────────────────────────────────────────────────────
+
+export interface CreateMoodPayload {
+  mood: MoodValue;
+  intensity_score: number;
+  notes?: string;
+}
+
+export interface MoodEntryView {
+  id: string;
+  mood: MoodValue;
+  intensity_score: number;
+  notes: string | null;
+  created_at: string;
+}
+
+// ─── Feed Query Params ────────────────────────────────────────────────────────
+
+export interface FeedQueryParams {
+  page?: number;
+  limit?: number;
+  category?: PostCategory;
+}
