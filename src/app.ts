@@ -5,12 +5,15 @@ import helmet from "helmet";
 import morgan from "morgan";
 import compression from "compression";
 import cookieParser from "cookie-parser";
-
+ 
 import { errorHandler, notFound } from "./middleware/errorHandler";
 import { apiRateLimiter } from "./middleware/rateLimit";
 import authRoutes from "./routes/auth";
 import counsellorRoutes from "./routes/counsellor";
 import adminRoutes from "./routes/admin";
+import postsRouter from "./routes/posts";
+import resourcesRouter from "./routes/resources";
+import moodRouter from "./routes/mood";
 import logger from "./utils/logger";
 
 const app = express();
@@ -79,23 +82,17 @@ app.get("/health", (_req, res) => {
 
 // ─── Routes ───────────────────────────────────────────────────────────────────
 
+// Auth, counsellor onboarding, admin panel
 app.use("/api/auth", authRoutes);
 app.use("/api/counsellor", counsellorRoutes);
 app.use("/api/admin", adminRoutes);
-
-// Placeholder routes to be implemented later
-app.use("/api/posts", (_req, res) =>
-  res.json({ message: "Posts API — coming soon" }),
-);
-app.use("/api/chat", (_req, res) =>
-  res.json({ message: "Chat API — coming soon" }),
-);
-app.use("/api/mood", (_req, res) =>
-  res.json({ message: "Mood tracking API — coming soon" }),
-);
-app.use("/api/crisis", (_req, res) =>
-  res.json({ message: "Crisis API — coming soon" }),
-);
+ 
+// Social feed — posts, resources, mood tracking, counsellor discovery
+app.use("/api/posts", postsRouter);
+app.use("/api/resources", resourcesRouter);
+app.use("/api/mood", moodRouter);
+app.use("/api/counsellor", counsellorRoutes);   // singular — existing
+app.use("/api/counsellors", counsellorRoutes);  // plural  — what the frontend calls
 
 // ─── Error Handling ───────────────────────────────────────────────────────────
 

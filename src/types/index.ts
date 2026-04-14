@@ -413,6 +413,7 @@ export interface Comment {
   id: string;
   post_id: string;
   author_id: string;
+  parent_id?: string;
   content: string;
   likes_count: number;
   is_flagged: boolean;
@@ -423,6 +424,7 @@ export interface Comment {
 export interface CommentView {
   id: string;
   post_id: string;
+  parent_id?: string;
   content: string;
   likes_count: number;
   created_at: string;
@@ -435,6 +437,7 @@ export interface CommentView {
 
 export interface CreateCommentPayload {
   postId: string;
+  parentId?: string;
   content: string;
 }
 
@@ -541,4 +544,5 @@ export interface FeedQueryParams {
   page?: number;
   limit?: number;
   category?: PostCategory;
+  author_id?: string;
 }

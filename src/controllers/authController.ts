@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import { signupService, loginService } from '../services/authService';
+import { signupService, loginService, checkAssociatedAccountService } from '../services/authService';
 import {
   isValidPublicKey,
   isValidPrivateKey,
@@ -20,6 +20,7 @@ import {
   findUserById,
   updateUserOnlineStatus,
   updateSignupStatus,
+  findUserByPublicKeyFingerprint,
 } from '../services/userRepository';
 import { query } from '../config/database';
 import { AppError } from '../types';
@@ -436,6 +437,81 @@ export async function updateAnonymousName(req: Request, res: Response, next: Nex
     logger.info('Anonymous name updated', { userId: req.user.userId, newName: anonymousName });
 
     return sendSuccess(res, { anonymousName: anonymousName.trim() }, 'Name updated successfully.');
+  } catch (error) {
+    next(error);
+  }
+}
+
+// ─── POST /auth/check-account ─────────────────────────────────────────────────
+// Public endpoint — accepts a public key, checks if it exists in the DB.
+// Returns { exists: boolean, role: string | null } so the frontend can decide
+// whether to show "Log in" or "Sign up" in the role-switch modal.
+// Safe to be public: no sensitive data is returned, only a boolean + role string.
+
+export async function checkAccount(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { publicKey } = req.body;
+
+    if (!publicKey || typeof publicKey !== 'string') {
+      throw new AppError('Public key is required.', 400, 'MISSING_PUBLIC_KEY');
+    }
+
+    if (!isValidPublicKey(publicKey)) {
+      return sendSuccess(res, { exists: false, role: null }, 'Invalid public key format.');
+    }
+
+    const fingerprint = computePublicKeyFingerprint(publicKey);
+    const user = await findUserByPublicKeyFingerprint(fingerprint);
+
+    if (!user) {
+      return sendSuccess(res, { exists: false, role: null }, 'No account found.');
+    }
+
+    return sendSuccess(
+      res,
+      { exists: true, role: user.role },
+      'Account found.',
+    );
+  } catch (error) {
+    next(error);
+  }
+}
+
+// ─── POST /auth/heartbeat ─────────────────────────────────────────────────────
+// Called periodically by the frontend (e.g. every minute) to keep the user marked
+// as online.
+
+export async function heartbeat(req: Request, res: Response, next: NextFunction) {
+  try {
+    if (!req.user?.userId) {
+      throw new AppError('Not authenticated.', 401, 'UNAUTHENTICATED');
+    }
+
+    await updateUserOnlineStatus(req.user.userId, true);
+
+    return sendSuccess(res, { online: true }, 'Status updated.', 200);
+  } catch (error) {
+    next(error);
+  }
+}
+
+// ─── POST /auth/check-associated ──────────────────────────────────────────────
+// Checks for existence of another account role by name.
+export async function checkAssociatedAccount(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { anonymousName, targetRole } = req.body;
+
+    if (!anonymousName) {
+      throw new AppError('Anonymous name is required.', 400, 'MISSING_NAME');
+    }
+    if (!targetRole) {
+      throw new AppError('Target role is required.', 400, 'MISSING_ROLE');
+    }
+
+    const currentUserId = (req as any).user?.userId;
+    const result = await checkAssociatedAccountService(anonymousName, targetRole, currentUserId);
+
+    return sendSuccess(res, result, 'Check complete.');
   } catch (error) {
     next(error);
   }

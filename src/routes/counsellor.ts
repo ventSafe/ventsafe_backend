@@ -10,6 +10,7 @@ import {
 import {
   getOnlineCounsellorsHandler,
   followCounsellorHandler,
+  getActiveStudentsHandler,
 } from "../controllers/postController";
 
 
@@ -25,5 +26,5 @@ counsellorsRouter.get("/status", authenticate, getMyApplicationStatus);
 // POST /api/counsellors/:id/follow → follow or unfollow a counsellor (students only)
 counsellorsRouter.get('/online', getOnlineCounsellorsHandler);
 counsellorsRouter.post('/:id/follow', followCounsellorHandler);
- 
+counsellorsRouter.get('/students', getActiveStudentsHandler);  // GET /api/counsellors/students → counsellors only, returns active students
 export default counsellorsRouter;

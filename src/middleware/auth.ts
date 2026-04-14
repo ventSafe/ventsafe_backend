@@ -12,16 +12,21 @@ export async function authenticate(
 ): Promise<void> {
   try {
     const authHeader = req.headers.authorization;
+    let token = "";
 
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    if (authHeader && authHeader.startsWith("Bearer ")) {
+      token = authHeader.slice(7);
+    } else if (req.cookies && req.cookies["ventsafe-token"]) {
+      token = req.cookies["ventsafe-token"];
+    }
+
+    if (!token) {
       throw new AppError(
-        "Authorization header missing or malformed. Expected: Bearer <token>",
+        "Authentication token missing. Please log in.",
         401,
         "MISSING_TOKEN",
       );
     }
-
-    const token = authHeader.slice(7);
 
     // Check blacklist first (for logged-out tokens)
     const blacklisted = await isTokenBlacklisted(token);

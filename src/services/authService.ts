@@ -21,12 +21,15 @@ import {
   findUserByAnonymousId,
   saveBlockchainIdentity,
   updateLastSeen,
+  updateUserOnlineStatus,
   updateSignupStatus,
   logAuthAction,
   toPublicUser,
 } from "./userRepository";
 import { generateTokenPair, saveRefreshToken } from "../utils/jwt";
 import logger from "../utils/logger";
+
+import { query, queryOne } from "../config/database";
 
 // ─── Signup ───────────────────────────────────────────────────────────────────
 
@@ -193,8 +196,8 @@ export async function loginService(
   // Determine if this is a first-time login (never seen before)
   const isNewUser = !user.last_seen;
 
-  // Update last_seen on every login
-  await updateLastSeen(user.id);
+  // Update last_seen and online status on every login
+  await updateUserOnlineStatus(user.id, true);
 
   // Only mark signup complete for students and approved counsellors
   // counsellor_pending must go through admin approval first
@@ -230,3 +233,63 @@ export async function loginService(
     message: "Logged in successfully",
   };
 }
+
+/**
+ * Checks for existence of an account with a specific name and role.
+ * Used for "Account Switching" UI to detect other roles.
+ */
+export async function checkAssociatedAccountService(
+  anonymousName: string,
+  targetRole: string,
+  currentUserId?: string,
+): Promise<{ exists: boolean }> {
+  const isCounsellorCheck = targetRole === "counselor";
+
+  // Strategy 1: Check by User ID (Omniscient ID Link)
+  // If we have a session, this is the MOST reliable link
+  if (currentUserId) {
+    if (isCounsellorCheck) {
+      // Check if current user has an approved or pending counsellor application
+      const verification = await queryOne(
+        `SELECT id FROM counsellor_verifications WHERE user_id = $1`,
+        [currentUserId]
+      );
+      if (verification) return { exists: true };
+
+      // Also check if they already HAVE the role (even if they are acting as student)
+      const user = await queryOne(
+        `SELECT id FROM users WHERE id = $1 AND role IN ('counselor', 'counsellor_pending')`,
+        [currentUserId]
+      );
+      if (user) return { exists: true };
+    } else {
+      // Target role is student — everyone is technically a student record, but we check if they have a student role
+      const user = await queryOne(
+        `SELECT id FROM users WHERE id = $1 AND role = 'student'`,
+        [currentUserId]
+      );
+      if (user) return { exists: true };
+    }
+  }
+
+  // Strategy 2: Check by Anonymous Name (Name match across records)
+  // Handles users with separate keys but matching names
+  if (isCounsellorCheck) {
+    const nameMatch = await queryOne(
+      `SELECT id FROM users WHERE anonymous_name = $1 AND (role = 'counselor' OR role = 'counsellor_pending') AND is_active = TRUE`,
+      [anonymousName]
+    );
+    if (nameMatch) return { exists: true };
+  } else {
+    const nameMatch = await queryOne(
+      `SELECT id FROM users WHERE anonymous_name = $1 AND role = 'student' AND is_active = TRUE`,
+      [anonymousName]
+    );
+    if (nameMatch) return { exists: true };
+  }
+
+  return { exists: false };
+}
+
+
+

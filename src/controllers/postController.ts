@@ -14,6 +14,11 @@ import {
   reportComment,
   getOnlineCounsellors,
   toggleFollow,
+  editPost,
+  editComment,
+  deleteComment,
+  getPostLikers,
+  getPostReposters,
 } from "../services/postService";
 import logger from "../utils/logger";
 
@@ -63,6 +68,7 @@ export async function getFeedHandler(
       page: req.query.page ? parseInt(req.query.page as string, 10) : 1,
       limit: req.query.limit ? parseInt(req.query.limit as string, 10) : 20,
       category: req.query.category as PostCategory | undefined,
+      author_id: req.query.author_id as string | undefined,
     };
     const result = await getFeed(user.userId, user.role, params);
     sendSuccess(res, result);
@@ -263,6 +269,64 @@ export async function followCounsellorHandler(
   } catch (err) {
     next(err);
   }
+}
+
+export async function getActiveStudentsHandler(
+  req: Request, res: Response, next: NextFunction,
+): Promise<void> {
+  try {
+    if (!req.user?.userId) throw new AppError('Not authenticated.', 401, 'UNAUTHENTICATED');
+    if (req.user.role !== 'counselor') {
+      throw new AppError('Only counsellors can view active students.', 403, 'FORBIDDEN');
+    }
+    const { getActiveStudents } = await import('../services/postService');
+    const students = await getActiveStudents(10);
+    res.status(200).json({ success: true, data: { students } });
+  } catch (err) { next(err); }
+}
+
+export async function editPostHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const user = requireUser(req);
+    const { content } = req.body;
+    if (!content) throw new AppError("Content is required.", 400, "MISSING_CONTENT");
+    const updated = await editPost(req.params.id, user.userId, content);
+    sendSuccess(res, updated, "Post updated.");
+  } catch (err) { next(err); }
+}
+
+export async function editCommentHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const user = requireUser(req);
+    const { content } = req.body;
+    if (!content) throw new AppError("Content is required.", 400, "MISSING_CONTENT");
+    const updated = await editComment(req.params.commentId, user.userId, content);
+    sendSuccess(res, updated, "Comment updated.");
+  } catch (err) { next(err); }
+}
+
+export async function deleteCommentHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const user = requireUser(req);
+    await deleteComment(req.params.commentId, user.userId);
+    sendSuccess(res, null, "Comment deleted.");
+  } catch (err) { next(err); }
+}
+
+export async function getPostLikersHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const user = requireUser(req);
+    const likers = await getPostLikers(req.params.id, user.userId);
+    sendSuccess(res, { likers });
+  } catch (err) { next(err); }
+}
+
+export async function getPostRepostersHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const user = requireUser(req);
+    const reposters = await getPostReposters(req.params.id, user.userId);
+    sendSuccess(res, { reposters });
+  } catch (err) { next(err); }
 }
 
 logger.info("Post controller loaded");

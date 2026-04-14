@@ -133,6 +133,9 @@ const migrations = [
   )`,
 
   // ─── Additive column migrations (safe on existing DB) ────────────
+  `ALTER TABLE comments
+     ADD COLUMN IF NOT EXISTS parent_id UUID REFERENCES comments(id) ON DELETE CASCADE`,
+
   `ALTER TABLE users
      ADD COLUMN IF NOT EXISTS signup_status VARCHAR(20)
        NOT NULL DEFAULT 'keys_generated'
@@ -314,6 +317,7 @@ const migrations = [
     id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     post_id     UUID NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
     author_id   UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    parent_id   UUID REFERENCES comments(id) ON DELETE CASCADE,
     content     TEXT NOT NULL CHECK (char_length(content) BETWEEN 1 AND 2000),
     likes_count INTEGER NOT NULL DEFAULT 0,
     is_flagged  BOOLEAN NOT NULL DEFAULT FALSE,
@@ -560,6 +564,38 @@ const migrations = [
   `CREATE TRIGGER update_resources_updated_at
    BEFORE UPDATE ON resources
    FOR EACH ROW EXECUTE FUNCTION update_updated_at_column()`,
+
+  // ─── Reposted from link ───────────────────────────────────────────
+  // Allows a post to refer to an original post it was reposted from.
+  // CASCADE DELETE: if the original is deleted, the repost is too.
+  `ALTER TABLE posts ADD COLUMN IF NOT EXISTS reposted_from_id UUID REFERENCES posts(id) ON DELETE CASCADE`,
+  `CREATE INDEX IF NOT EXISTS idx_posts_reposted_from ON posts(reposted_from_id)`,
+
+  // Function: recalculate original post's reposts_count based on independent repost rows
+  `CREATE OR REPLACE FUNCTION sync_independent_reposts_count()
+   RETURNS TRIGGER AS $$
+   BEGIN
+     IF TG_OP = 'INSERT' AND NEW.reposted_from_id IS NOT NULL THEN
+       UPDATE posts SET reposts_count = reposts_count + 1 WHERE id = NEW.reposted_from_id;
+     ELSIF TG_OP = 'DELETE' AND OLD.reposted_from_id IS NOT NULL THEN
+       UPDATE posts SET reposts_count = GREATEST(reposts_count - 1, 0) WHERE id = OLD.reposted_from_id;
+     END IF;
+     RETURN NULL;
+   END;
+   $$ LANGUAGE plpgsql`,
+
+  `DROP TRIGGER IF EXISTS trg_independent_reposts_count ON posts`,
+  `CREATE TRIGGER trg_independent_reposts_count
+   AFTER INSERT OR DELETE ON posts
+   FOR EACH ROW EXECUTE FUNCTION sync_independent_reposts_count()`,
+
+  // ─── FINAL CLEANUP & SYNC ──────────────────────────────────────────
+  // Per user request: delete all old repost records and reset counts
+  `DELETE FROM post_reposts`,
+  `UPDATE posts SET reposts_count = 0`,
+  // Re-sync counts from TRUE independent reposts (if any exist)
+  `UPDATE posts p SET reposts_count = (SELECT COUNT(*) FROM posts WHERE reposted_from_id = p.id)`,
+  `DROP TABLE IF EXISTS post_reposts`,
 ];
 
 export async function runMigrations(): Promise<void> {

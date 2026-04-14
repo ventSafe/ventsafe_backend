@@ -10,6 +10,9 @@ import {
   logoutAll,
   getMe,
   updateAnonymousName,
+  checkAccount,
+  heartbeat,
+  checkAssociatedAccount,
 } from "../controllers/authController";
 import { authenticate } from "../middleware/auth";
 import { authRateLimiter, keyGenRateLimiter } from "../middleware/rateLimit";
@@ -61,5 +64,21 @@ router.post("/logout/all", authenticate, logoutAll);
  */
 router.get("/me", authenticate, getMe);
 router.post("/update-name", authenticate, updateAnonymousName);
+
+/**
+ * @route  POST /api/auth/check-account
+ * @desc   Check if a public key exists in the DB — returns { exists, role }
+ * @access Public (no token needed; safe — only a boolean is returned)
+ */
+router.post("/check-account", checkAccount);
+
+/**
+ * @route  POST /api/auth/check-associated
+ * @desc   Check if an account with specific name and role exists
+ * @access Public (safe — returns boolean)
+ */
+router.post("/check-associated", authenticate, checkAssociatedAccount);
+
+router.put("/heartbeat", authenticate, heartbeat);
 
 export default router;

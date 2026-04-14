@@ -142,40 +142,44 @@ export async function getFeed(
   viewerRole: string,
   params: FeedQueryParams,
 ): Promise<{ posts: PostView[]; total: number; hasMore: boolean }> {
-  const { page = 1, limit = 20, category } = params;
+  const { page = 1, limit = 20, category, author_id } = params;
   const offset = (page - 1) * limit;
 
   const privacyFilter = buildPrivacyFilter(viewerUserId, viewerRole);
   const categoryFilter = category ? `AND p.category = '${category}'` : "";
+  const safeAuthorId = author_id ? author_id.replace(/[^a-zA-Z0-9-]/g, "") : null;
+  const authorPostsFilter = safeAuthorId ? `AND p.user_id = '${safeAuthorId}'` : "";
+  const authorRepostsFilter = safeAuthorId ? `AND repost.user_id = '${safeAuthorId}'` : "";
 
-  // Count total unique posts (not counting repost appearances separately)
+  // Count total feed items: original posts + reposts
   const countRows = await query<{ count: string }>(
-    `SELECT COUNT(*) AS count FROM posts p
-     WHERE ${privacyFilter} ${categoryFilter}`,
+    `SELECT COUNT(*) FROM posts p WHERE ${privacyFilter} ${categoryFilter} ${authorPostsFilter}`,
     [],
   );
   const total = parseInt(countRows[0].count, 10);
 
-  // Feed = direct posts UNION repost appearances, sorted newest first
+  // Feed = original posts and repost entries, sorted by creation (which is share-time for reposts)
   const rows = await query<PostView & { sort_time: string }>(
     `SELECT
        p.id,
-       p.content,
-       p.category,
-       p.privacy,
-       p.intensity_level,
-       p.ai_risk_level,
-       p.ai_mood,
+       COALESCE(origin.content, p.content) AS content,
+       COALESCE(origin.category, p.category) AS category,
+       COALESCE(origin.privacy, p.privacy) AS privacy,
+       COALESCE(origin.intensity_level, p.intensity_level) AS intensity_level,
+       COALESCE(origin.ai_risk_level, p.ai_risk_level) AS ai_risk_level,
+       COALESCE(origin.ai_mood, p.ai_mood) AS ai_mood,
        p.comments_count,
        p.likes_count,
        p.dislikes_count,
        p.reposts_count,
        p.is_flagged,
        p.created_at,
+       -- Author of the feed item
        p.user_id            AS author_id,
        u.anonymous_name     AS author_name,
        u.role               AS author_role,
        cv.tier              AS author_tier,
+       -- Viewer specific state (targets the specific feed item ID)
        EXISTS (
          SELECT 1 FROM post_likes pl
          WHERE pl.post_id = p.id AND pl.user_id = $1
@@ -185,66 +189,26 @@ export async function getFeed(
          WHERE pd.post_id = p.id AND pd.user_id = $1
        )                    AS viewer_has_disliked,
        EXISTS (
-         SELECT 1 FROM post_reposts pr
-         WHERE pr.post_id = p.id AND pr.user_id = $1
+         SELECT 1 FROM posts pr
+         WHERE pr.reposted_from_id = p.id AND pr.user_id = $1
        )                    AS viewer_has_reposted,
-       NULL::text           AS reposted_by_name,
-       NULL::uuid           AS reposted_by_id,
-       NULL::timestamptz    AS reposted_at,
+       -- Repost Context: if p.reposted_from_id is set, it's a repost.
+       -- In this new model, p is the "Repost" entry, and its author is the reposter.
+       CASE WHEN p.reposted_from_id IS NOT NULL THEN u.anonymous_name ELSE NULL END AS reposted_by_name,
+       CASE WHEN p.reposted_from_id IS NOT NULL THEN p.user_id ELSE NULL END AS reposted_by_id,
+       CASE WHEN p.reposted_from_id IS NOT NULL THEN p.created_at ELSE NULL END AS reposted_at,
+       -- Original author info if it's a repost
+       CASE WHEN p.reposted_from_id IS NOT NULL THEN ou.id ELSE p.user_id END AS original_author_id,
+       CASE WHEN p.reposted_from_id IS NOT NULL THEN ou.anonymous_name ELSE u.anonymous_name END AS original_author_name,
        p.created_at         AS sort_time
      FROM posts p
      JOIN users u ON u.id = p.user_id
+     LEFT JOIN posts origin ON origin.id = p.reposted_from_id
+     LEFT JOIN users ou ON ou.id = origin.user_id
      LEFT JOIN counsellor_verifications cv
-       ON cv.user_id = p.user_id AND cv.status = 'approved'
-     WHERE ${privacyFilter} ${categoryFilter}
-
-     UNION ALL
-
-     -- Repost appearances: show the original post again but attributed to the reposter
-     SELECT
-       p.id,
-       p.content,
-       p.category,
-       p.privacy,
-       p.intensity_level,
-       p.ai_risk_level,
-       p.ai_mood,
-       p.comments_count,
-       p.likes_count,
-       p.dislikes_count,
-       p.reposts_count,
-       p.is_flagged,
-       p.created_at,
-       p.user_id            AS author_id,
-       u.anonymous_name     AS author_name,
-       u.role               AS author_role,
-       cv.tier              AS author_tier,
-       EXISTS (
-         SELECT 1 FROM post_likes pl
-         WHERE pl.post_id = p.id AND pl.user_id = $1
-       )                    AS viewer_has_liked,
-       EXISTS (
-         SELECT 1 FROM post_dislikes pd2
-         WHERE pd2.post_id = p.id AND pd2.user_id = $1
-       )                    AS viewer_has_disliked,
-       EXISTS (
-         SELECT 1 FROM post_reposts pr2
-         WHERE pr2.post_id = p.id AND pr2.user_id = $1
-       )                    AS viewer_has_reposted,
-       ru.anonymous_name    AS reposted_by_name,
-       repost.user_id       AS reposted_by_id,
-       repost.created_at    AS reposted_at,
-       repost.created_at    AS sort_time
-     FROM post_reposts repost
-     JOIN posts p ON p.id = repost.post_id
-     JOIN users u ON u.id = p.user_id
-     JOIN users ru ON ru.id = repost.user_id
-     LEFT JOIN counsellor_verifications cv
-       ON cv.user_id = p.user_id AND cv.status = 'approved'
-     WHERE ${privacyFilter} ${categoryFilter}
-       AND repost.user_id != p.user_id  -- Don't show self-reposts twice
-
-     ORDER BY sort_time DESC
+       ON cv.user_id = u.id AND cv.status = 'approved'
+     WHERE ${privacyFilter} ${categoryFilter} ${authorPostsFilter}
+     ORDER BY p.created_at DESC
      LIMIT $2 OFFSET $3`,
     [viewerUserId, limit, offset],
   );
@@ -263,6 +227,7 @@ export async function getFeed(
     reposts_count: r.reposts_count,
     is_flagged: r.is_flagged,
     created_at: new Date(r.created_at).toISOString(),
+    // ALWAYS use the record's true author (the reposter or original author)
     author_id: r.author_id,
     author_name: r.author_name,
     author_role: r.author_role,
@@ -270,14 +235,18 @@ export async function getFeed(
     viewer_has_liked: Boolean(r.viewer_has_liked),
     viewer_has_disliked: Boolean(r.viewer_has_disliked),
     viewer_has_reposted: Boolean(r.viewer_has_reposted),
+    // If it's a repost, provide the original author context
     ...(r.reposted_by_name
       ? {
-          reposted_by_name: r.reposted_by_name,
-          reposted_by_id: r.reposted_by_id ?? undefined,
-          reposted_at: r.reposted_at
-            ? new Date(r.reposted_at).toISOString()
-            : undefined,
-        }
+        reposted_by_name: r.reposted_by_name,
+        reposted_by_id: r.reposted_by_id ?? undefined,
+        reposted_at: r.reposted_at
+          ? new Date(r.reposted_at).toISOString()
+          : undefined,
+        // Also provide original source info specifically
+        original_author_id: (r as any).original_author_id,
+        original_author_name: (r as any).original_author_name,
+      }
       : {}),
   }));
 
@@ -384,29 +353,42 @@ export async function toggleRepost(
   postId: string,
   userId: string,
 ): Promise<RepostResult> {
-  const post = await queryOne<{ id: string }>(
-    `SELECT id FROM posts WHERE id = $1`,
+  const originalPost = await queryOne<{
+    id: string;
+    category: string;
+    privacy: string;
+    intensity_level: number;
+  }>(
+    `SELECT id, category, privacy, intensity_level FROM posts WHERE id = $1`,
     [postId],
   );
-  if (!post) throw new AppError("Post not found.", 404, "POST_NOT_FOUND");
+  if (!originalPost)
+    throw new AppError("Post not found.", 404, "POST_NOT_FOUND");
 
-  const existing = await queryOne(
-    `SELECT id FROM post_reposts WHERE post_id = $1 AND user_id = $2`,
+  // Check if this user already reposted THIS specific post
+  const existingRepost = await queryOne<{ id: string }>(
+    `SELECT id FROM posts WHERE reposted_from_id = $1 AND user_id = $2`,
     [postId, userId],
   );
 
-  if (existing) {
-    await query(
-      `DELETE FROM post_reposts WHERE post_id = $1 AND user_id = $2`,
-      [postId, userId],
-    );
-    // Trigger decrements reposts_count
+  if (existingRepost) {
+    // Undo repost
+    await query(`DELETE FROM posts WHERE id = $1`, [existingRepost.id]);
+    // Trigger sync_independent_reposts_count handles the count on originalPost
   } else {
+    // Create independent repost
     await query(
-      `INSERT INTO post_reposts (post_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-      [postId, userId],
+      `INSERT INTO posts (user_id, content, category, privacy, intensity_level, reposted_from_id)
+       VALUES ($1, '', $2, $3, $4, $5)`,
+      [
+        userId,
+        originalPost.category,
+        originalPost.privacy,
+        originalPost.intensity_level,
+        originalPost.id,
+      ],
     );
-    // Trigger increments reposts_count
+    // Trigger handles posts.reposts_count on originalPost
   }
 
   const updated = await queryOne<{ reposts_count: number }>(
@@ -414,7 +396,10 @@ export async function toggleRepost(
     [postId],
   );
 
-  return { reposted: !existing, reposts_count: updated?.reposts_count ?? 0 };
+  return {
+    reposted: !existingRepost,
+    reposts_count: updated?.reposts_count ?? 0,
+  };
 }
 
 // ─── Report Post ──────────────────────────────────────────────────────────────
@@ -457,6 +442,7 @@ export async function getComments(
     `SELECT
        c.id,
        c.post_id,
+       c.parent_id,
        c.content,
        c.likes_count,
        c.created_at,
@@ -522,7 +508,7 @@ export async function createComment(
   userRole: string,
   payload: CreateCommentPayload,
 ): Promise<CommentView> {
-  const { postId, content } = payload;
+  const { postId, parentId, content } = payload;
 
   if (!content || content.trim().length < 1) {
     throw new AppError("Comment cannot be empty.", 400, "EMPTY_COMMENT");
@@ -534,15 +520,15 @@ export async function createComment(
   await assertCanComment(postId, userId, userRole);
 
   const rows = await query<{ id: string }>(
-    `INSERT INTO comments (post_id, author_id, content) VALUES ($1, $2, $3) RETURNING id`,
-    [postId, userId, content.trim()],
+    `INSERT INTO comments (post_id, parent_id, author_id, content) VALUES ($1, $2, $3, $4) RETURNING id`,
+    [postId, parentId || null, userId, content.trim()],
   );
   // Trigger increments posts.comments_count automatically
 
   const commentId = rows[0].id;
   const comment = await queryOne<CommentView & { viewer_has_liked: boolean }>(
     `SELECT
-       c.id, c.post_id, c.content, c.likes_count, c.created_at,
+       c.id, c.post_id, c.parent_id, c.content, c.likes_count, c.created_at,
        c.author_id,
        u.anonymous_name AS author_name,
        u.role           AS author_role,
@@ -629,20 +615,20 @@ export async function getOnlineCounsellors(
        u.anonymous_name,
        cv.tier,
        cv.specialisations,
-       u.is_online,
+       -- Show as online if logged in within last 5 minutes AND marked online
+       (u.is_online AND u.last_seen >= NOW() - INTERVAL '5 minutes') AS is_online,
        EXISTS (
          SELECT 1 FROM follows f
          WHERE f.follower_id = $1 AND f.following_id = u.id
-       )                                                       AS is_following,
+       )                                                               AS is_following,
        (SELECT COUNT(*) FROM follows f2 WHERE f2.following_id = u.id)::text
-                                                               AS follower_count
+                                                                       AS follower_count
      FROM users u
-     JOIN counsellor_verifications cv ON cv.user_id = u.id
+     LEFT JOIN counsellor_verifications cv ON cv.user_id = u.id
      WHERE u.role = 'counselor'
        AND u.is_active = TRUE
-       AND u.is_online = TRUE
-       AND cv.status = 'approved'
-     ORDER BY u.last_seen DESC
+       AND (cv.status = 'approved' OR cv.status IS NULL)
+     ORDER BY is_online DESC, u.last_seen DESC NULLS LAST
      LIMIT $2`,
     [viewerUserId, limit],
   );
@@ -652,7 +638,7 @@ export async function getOnlineCounsellors(
     anonymous_name: r.anonymous_name,
     tier: r.tier,
     specialisations: r.specialisations ?? [],
-    is_online: r.is_online,
+    is_online: Boolean(r.is_online),
     is_following: Boolean(r.is_following),
     follower_count: parseInt(r.follower_count, 10),
   }));
@@ -702,4 +688,114 @@ export async function toggleFollow(
     );
     return { following: true };
   }
+}
+
+// Returns recently active students for counsellors to see
+
+
+export async function getActiveStudents(
+  limit = 10,
+): Promise<{ id: string; anonymous_name: string; is_online: boolean; last_seen: Date | null }[]> {
+  const rows = await query<{
+    id: string;
+    anonymous_name: string;
+    is_online: boolean;
+    last_seen: Date | null;
+  }>(
+    `SELECT u.id, u.anonymous_name, (u.is_online AND u.last_seen >= NOW() - INTERVAL '5 minutes') AS is_online, u.last_seen
+     FROM users u
+     WHERE u.role = 'student'
+       AND u.is_active = TRUE
+       -- Include those active recently (last 24h) to avoid clutter, or all if preferred
+       AND (u.last_seen >= NOW() - INTERVAL '24 hours' OR u.last_seen IS NULL)
+     ORDER BY is_online DESC, u.last_seen DESC NULLS LAST
+     LIMIT $1`,
+    [limit],
+  );
+  return rows;
+}
+
+// ─── Edit / Delete Posts and Comments ─────────────────────────────────────────
+
+export async function editPost(postId: string, userId: string, content: string): Promise<PostView> {
+  const post = await queryOne<{ user_id: string }>(`SELECT user_id FROM posts WHERE id = $1`, [postId]);
+  if (!post) throw new AppError("Post not found.", 404, "POST_NOT_FOUND");
+  if (post.user_id !== userId) throw new AppError("You can only edit your own posts.", 403, "FORBIDDEN");
+  if (!content || content.trim().length < 1) throw new AppError("Post content cannot be empty.", 400, "EMPTY_CONTENT");
+
+  await query(`UPDATE posts SET content = $1, updated_at = NOW() WHERE id = $2`, [content.trim(), postId]);
+  
+  // Return updated post view
+  const rows = await getFeed(userId, "counselor", { category: undefined, limit: 1 }); // just need to get it somehow, or simpler: just return something minimal
+  // Simpler: Just fetch the single post
+  const updated = await queryOne<PostView>(`
+    SELECT
+       p.id, p.content, p.category, p.privacy, p.intensity_level, p.ai_risk_level, p.ai_mood,
+       p.comments_count, p.likes_count, p.dislikes_count, p.reposts_count, p.is_flagged, p.created_at,
+       p.user_id AS author_id, u.anonymous_name AS author_name, u.role AS author_role, cv.tier AS author_tier
+    FROM posts p
+    JOIN users u ON u.id = p.user_id
+    LEFT JOIN counsellor_verifications cv ON cv.user_id = p.user_id AND cv.status = 'approved'
+    WHERE p.id = $1
+  `, [postId]);
+
+  if (!updated) throw new AppError("Error fetching updated post.", 500, "INTERNAL");
+  return { ...updated, viewer_has_liked: false, viewer_has_disliked: false, viewer_has_reposted: false };
+}
+
+export async function editComment(commentId: string, userId: string, content: string): Promise<CommentView> {
+  const comment = await queryOne<{ author_id: string }>(`SELECT author_id FROM comments WHERE id = $1`, [commentId]);
+  if (!comment) throw new AppError("Comment not found.", 404, "COMMENT_NOT_FOUND");
+  if (comment.author_id !== userId) throw new AppError("You can only edit your own comments.", 403, "FORBIDDEN");
+  if (!content || content.trim().length < 1) throw new AppError("Comment cannot be empty.", 400, "EMPTY_COMMENT");
+
+  await query(`UPDATE comments SET content = $1, updated_at = NOW() WHERE id = $2`, [content.trim(), commentId]);
+
+  const updated = await queryOne<CommentView>(`
+    SELECT
+       c.id, c.post_id, c.parent_id, c.content, c.likes_count, c.created_at,
+       c.author_id, u.anonymous_name AS author_name, u.role AS author_role, cv.tier AS author_tier,
+       FALSE AS viewer_has_liked
+     FROM comments c
+     JOIN users u ON u.id = c.author_id
+     LEFT JOIN counsellor_verifications cv ON cv.user_id = c.author_id AND cv.status = 'approved'
+     WHERE c.id = $1
+  `, [commentId]);
+
+  if (!updated) throw new AppError("Error fetching updated comment.", 500, "INTERNAL");
+  return updated;
+}
+
+export async function deleteComment(commentId: string, userId: string): Promise<void> {
+  const comment = await queryOne<{ author_id: string }>(`SELECT author_id FROM comments WHERE id = $1`, [commentId]);
+  if (!comment) throw new AppError("Comment not found.", 404, "COMMENT_NOT_FOUND");
+  if (comment.author_id !== userId) throw new AppError("You can only delete your own comments.", 403, "FORBIDDEN");
+
+  await query(`DELETE FROM comments WHERE id = $1`, [commentId]);
+}
+
+// ─── Post Likers / Reposters ──────────────────────────────────────────────────
+
+export async function getPostLikers(postId: string, viewerUserId: string) {
+  const rows = await query(`
+    SELECT u.anonymous_name, u.role, cv.tier
+    FROM post_likes pl
+    JOIN users u ON u.id = pl.user_id
+    LEFT JOIN counsellor_verifications cv ON cv.user_id = u.id AND cv.status = 'approved'
+    WHERE pl.post_id = $1
+    ORDER BY pl.created_at DESC
+  `, [postId]);
+  return rows;
+}
+
+export async function getPostReposters(postId: string, viewerUserId: string) {
+  const rows = await query(`
+    SELECT u.anonymous_name, u.role, cv.tier
+    FROM posts pr
+    JOIN users u ON u.id = pr.user_id
+    LEFT JOIN counsellor_verifications cv ON cv.user_id = u.id AND cv.status = 'approved'
+    WHERE pr.reposted_from_id = $1
+    ORDER BY pr.created_at DESC
+  `, [postId]);
+  return rows;
 }
