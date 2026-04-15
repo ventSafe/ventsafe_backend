@@ -182,12 +182,16 @@ export async function createCommentHandler(
 ): Promise<void> {
   try {
     const user = requireUser(req);
-    const { content } = req.body as { content: string };
+    const { content, parentId } = req.body as {
+      content: string;
+      parentId: string | undefined;
+    };
     if (!content)
       throw new AppError("Content is required.", 400, "MISSING_CONTENT");
     const comment = await createComment(user.userId, user.role, {
       postId: req.params.id,
       content,
+      parentId,
     });
     sendSuccess(res, comment, "Comment added.", 201);
   } catch (err) {
@@ -272,61 +276,106 @@ export async function followCounsellorHandler(
 }
 
 export async function getActiveStudentsHandler(
-  req: Request, res: Response, next: NextFunction,
+  req: Request,
+  res: Response,
+  next: NextFunction,
 ): Promise<void> {
   try {
-    if (!req.user?.userId) throw new AppError('Not authenticated.', 401, 'UNAUTHENTICATED');
-    if (req.user.role !== 'counselor') {
-      throw new AppError('Only counsellors can view active students.', 403, 'FORBIDDEN');
+    if (!req.user?.userId)
+      throw new AppError("Not authenticated.", 401, "UNAUTHENTICATED");
+    if (req.user.role !== "counselor") {
+      throw new AppError(
+        "Only counsellors can view active students.",
+        403,
+        "FORBIDDEN",
+      );
     }
-    const { getActiveStudents } = await import('../services/postService');
+    const { getActiveStudents } = await import("../services/postService");
     const students = await getActiveStudents(10);
     res.status(200).json({ success: true, data: { students } });
-  } catch (err) { next(err); }
+  } catch (err) {
+    next(err);
+  }
 }
 
-export async function editPostHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function editPostHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
   try {
     const user = requireUser(req);
     const { content } = req.body;
-    if (!content) throw new AppError("Content is required.", 400, "MISSING_CONTENT");
+    if (!content)
+      throw new AppError("Content is required.", 400, "MISSING_CONTENT");
     const updated = await editPost(req.params.id, user.userId, content);
     sendSuccess(res, updated, "Post updated.");
-  } catch (err) { next(err); }
+  } catch (err) {
+    next(err);
+  }
 }
 
-export async function editCommentHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function editCommentHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
   try {
     const user = requireUser(req);
     const { content } = req.body;
-    if (!content) throw new AppError("Content is required.", 400, "MISSING_CONTENT");
-    const updated = await editComment(req.params.commentId, user.userId, content);
+    if (!content)
+      throw new AppError("Content is required.", 400, "MISSING_CONTENT");
+    const updated = await editComment(
+      req.params.commentId,
+      user.userId,
+      content,
+    );
     sendSuccess(res, updated, "Comment updated.");
-  } catch (err) { next(err); }
+  } catch (err) {
+    next(err);
+  }
 }
 
-export async function deleteCommentHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function deleteCommentHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
   try {
     const user = requireUser(req);
     await deleteComment(req.params.commentId, user.userId);
     sendSuccess(res, null, "Comment deleted.");
-  } catch (err) { next(err); }
+  } catch (err) {
+    next(err);
+  }
 }
 
-export async function getPostLikersHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function getPostLikersHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
   try {
     const user = requireUser(req);
     const likers = await getPostLikers(req.params.id, user.userId);
     sendSuccess(res, { likers });
-  } catch (err) { next(err); }
+  } catch (err) {
+    next(err);
+  }
 }
 
-export async function getPostRepostersHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function getPostRepostersHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
   try {
     const user = requireUser(req);
     const reposters = await getPostReposters(req.params.id, user.userId);
     sendSuccess(res, { reposters });
-  } catch (err) { next(err); }
+  } catch (err) {
+    next(err);
+  }
 }
 
 logger.info("Post controller loaded");
