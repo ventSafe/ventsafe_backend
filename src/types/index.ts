@@ -1,3 +1,5 @@
+import { Request } from "express";
+
 // ─── Auth & User Types ────────────────────────────────────────────────────────
 
 export interface User {
@@ -183,7 +185,7 @@ export class AppError extends Error {
 
 // ─── Middleware Types ─────────────────────────────────────────────────────────
 
-export interface AuthenticatedRequest extends Express.Request {
+export interface AuthenticatedRequest extends Request {
   user?: JWTPayload;
   userId?: string;
   anonymousId?: string;
@@ -344,7 +346,8 @@ export type PostCategory =
   | 'family_issues'
   | 'health_concerns'
   | 'career_anxiety'
-  | 'loneliness';
+  | 'loneliness'
+  | 'counsellor_tip';
 
 export type AiRiskLevel = 'low' | 'moderate' | 'high' | 'critical';
 export type MoodValue = 'very-bad' | 'bad' | 'neutral' | 'good' | 'very-good';

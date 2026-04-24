@@ -91,6 +91,7 @@ export async function createPost(
     "health_concerns",
     "career_anxiety",
     "loneliness",
+    "counsellor_tip",
   ];
   if (!validCategories.includes(category)) {
     throw new AppError("Invalid category.", 400, "INVALID_CATEGORY");

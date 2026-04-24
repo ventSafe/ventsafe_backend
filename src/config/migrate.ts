@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import { pool } from '../config/database';
 import logger from '../utils/logger';
 
@@ -596,7 +597,81 @@ const migrations = [
   // Re-sync counts from TRUE independent reposts (if any exist)
   `UPDATE posts p SET reposts_count = (SELECT COUNT(*) FROM posts WHERE reposted_from_id = p.id)`,
   `DROP TABLE IF EXISTS post_reposts`,
+
+  // ─── Real-Time Chat & "Double-Blind" Schemas ──────────────────────
+
+  // Device Tokens for FCM
+  `CREATE TABLE IF NOT EXISTS device_tokens (
+    id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    fcm_token   TEXT UNIQUE NOT NULL,
+    device_name VARCHAR(255),
+    last_used   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_device_tokens_user_id ON device_tokens(user_id)`,
+
+  // Chat Sessions (Student <-> Counsellor mapping)
+  `CREATE TABLE IF NOT EXISTS chat_sessions (
+    id             UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    student_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    counsellor_id  UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    status         VARCHAR(20) NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived', 'blocked')),
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT chat_sessions_unique UNIQUE (student_id, counsellor_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_chat_sessions_student_id ON chat_sessions(student_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_chat_sessions_counsellor_id ON chat_sessions(counsellor_id)`,
+
+  `DROP TRIGGER IF EXISTS update_chat_sessions_updated_at ON chat_sessions`,
+  `CREATE TRIGGER update_chat_sessions_updated_at
+   BEFORE UPDATE ON chat_sessions
+   FOR EACH ROW EXECUTE FUNCTION update_updated_at_column()`,
+
+  // Chat Messages (E2E Encrypted: RSA + AES)
+  `CREATE TABLE IF NOT EXISTS chat_messages (
+    id                        UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    session_id                UUID NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
+    sender_id                 UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    encrypted_blob            TEXT NOT NULL,
+    wrapped_aes_key_sender    TEXT NOT NULL,
+    wrapped_aes_key_recipient TEXT NOT NULL,
+    read_at                   TIMESTAMPTZ,
+    created_at                TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_chat_messages_session_id ON chat_messages(session_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_chat_messages_created_at ON chat_messages(created_at)`,
+
+  // Chat Reports
+  `CREATE TABLE IF NOT EXISTS chat_reports (
+    id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    session_id  UUID NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
+    reporter_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    reason      TEXT NOT NULL,
+    status      VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'reviewed', 'resolved')),
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_chat_reports_session_id ON chat_reports(session_id)`,
+
+  // Counsellor Private Notes (E2E Encrypted by Counsellor's Public Key only)
+  `CREATE TABLE IF NOT EXISTS counsellor_notes (
+    id             UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    counsellor_id  UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    student_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    encrypted_note TEXT NOT NULL,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT counsellor_notes_unique UNIQUE (counsellor_id, student_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_counsellor_notes_counsellor_id ON counsellor_notes(counsellor_id)`,
+
+  `DROP TRIGGER IF EXISTS update_counsellor_notes_updated_at ON counsellor_notes`,
+  `CREATE TRIGGER update_counsellor_notes_updated_at
+   BEFORE UPDATE ON counsellor_notes
+   FOR EACH ROW EXECUTE FUNCTION update_updated_at_column()`,
 ];
+
 
 export async function runMigrations(): Promise<void> {
   logger.info('Running database migrations...');
@@ -612,6 +687,7 @@ export async function runMigrations(): Promise<void> {
   } catch (error) {
     await client.query('ROLLBACK');
     logger.error('❌ Migration failed', { error: (error as Error).message });
+    console.error("PG ERROR DETAILS:", error);
     throw error;
   } finally {
     client.release();

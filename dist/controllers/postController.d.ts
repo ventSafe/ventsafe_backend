@@ -1,0 +1,20 @@
+import { Request, Response, NextFunction } from "express";
+export declare function createPostHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
+export declare function getFeedHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
+export declare function reactToPostHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
+export declare function repostHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
+export declare function reportPostHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
+export declare function deletePostHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
+export declare function getCommentsHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
+export declare function createCommentHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
+export declare function likeCommentHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
+export declare function reportCommentHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
+export declare function getOnlineCounsellorsHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
+export declare function followCounsellorHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
+export declare function getActiveStudentsHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
+export declare function editPostHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
+export declare function editCommentHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
+export declare function deleteCommentHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
+export declare function getPostLikersHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
+export declare function getPostRepostersHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
+//# sourceMappingURL=postController.d.ts.map

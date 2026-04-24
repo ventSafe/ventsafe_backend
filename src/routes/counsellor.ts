@@ -11,20 +11,25 @@ import {
   getOnlineCounsellorsHandler,
   followCounsellorHandler,
   getActiveStudentsHandler,
+  getFollowingHandler,
+  getFollowerInsightsHandler,
 } from "../controllers/postController";
 
-
 const counsellorsRouter = CounsellorRouter();
-
 counsellorsRouter.use(counsellorAuth);
 
 counsellorsRouter.post("/apply", authenticate, applyAsCounsellor);
 counsellorsRouter.get("/status", authenticate, getMyApplicationStatus);
 
+// GET  /api/counsellors/online      → list online counsellors with follow status
+// GET  /api/counsellors/following   → counsellors the current student follows
+// GET  /api/counsellors/followers   → follower insights for a counsellor
+// POST /api/counsellors/:id/follow  → follow or unfollow a counsellor (students only)
+counsellorsRouter.get("/online", getOnlineCounsellorsHandler);
+counsellorsRouter.get("/following", getFollowingHandler);
+counsellorsRouter.get("/followers", getFollowerInsightsHandler);
+counsellorsRouter.post("/:id/follow", followCounsellorHandler);
+counsellorsRouter.get("/students", getActiveStudentsHandler);
 
-// GET  /api/counsellors/online   → list online counsellors with follow status
-// POST /api/counsellors/:id/follow → follow or unfollow a counsellor (students only)
-counsellorsRouter.get('/online', getOnlineCounsellorsHandler);
-counsellorsRouter.post('/:id/follow', followCounsellorHandler);
-counsellorsRouter.get('/students', getActiveStudentsHandler);  // GET /api/counsellors/students → counsellors only, returns active students
 export default counsellorsRouter;
+

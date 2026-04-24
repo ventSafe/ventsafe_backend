@@ -378,4 +378,69 @@ export async function getPostRepostersHandler(
   }
 }
 
+// ─── GET /api/counsellors/following ──────────────────────────────────────────
+// Returns counsellors the logged-in student follows, with tier badge & public key
+
+export async function getFollowingHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const user = requireUser(req);
+    const { query } = await import("../config/database");
+    const rows = await query<{
+      id: string;
+      anonymous_name: string;
+      tier: string | null;
+      public_key: string;
+      is_online: boolean;
+    }>(
+      `SELECT u.id, u.anonymous_name, cv.tier, u.public_key,
+              (u.is_online AND u.last_seen >= NOW() - INTERVAL '5 minutes') AS is_online
+       FROM follows f
+       JOIN users u ON u.id = f.following_id
+       LEFT JOIN counsellor_verifications cv ON cv.user_id = u.id AND cv.status = 'approved'
+       WHERE f.follower_id = $1 AND u.role = 'counselor' AND u.is_active = TRUE
+       ORDER BY u.anonymous_name ASC`,
+      [user.userId],
+    );
+    sendSuccess(res, { counsellors: rows });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// ─── GET /api/counsellors/followers ──────────────────────────────────────────
+// Returns follower insights for the logged-in counsellor
+
+export async function getFollowerInsightsHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const user = requireUser(req);
+    const { query: dbQuery } = await import("../config/database");
+    const rows = await dbQuery<{
+      total_followers: string;
+      online_followers: string;
+    }>(
+      `SELECT
+         COUNT(*)::text AS total_followers,
+         SUM(CASE WHEN u.is_online AND u.last_seen >= NOW() - INTERVAL '5 minutes' THEN 1 ELSE 0 END)::text AS online_followers
+       FROM follows f
+       JOIN users u ON u.id = f.follower_id
+       WHERE f.following_id = $1`,
+      [user.userId],
+    );
+    sendSuccess(res, {
+      total_followers: parseInt(rows[0]?.total_followers ?? "0", 10),
+      online_followers: parseInt(rows[0]?.online_followers ?? "0", 10),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
 logger.info("Post controller loaded");

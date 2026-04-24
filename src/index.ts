@@ -5,6 +5,8 @@ import { initRedis } from "./config/redis";
 import { runMigrations } from "./config/migrate";
 import { verifyEmailConnection } from "./services/emailService";
 import { seedFirstAdmin } from "./services/adminService";
+import { initSockets } from "./sockets";
+import { initFirebase } from "./services/firebase";
 import logger from "./utils/logger";
 
 const PORT = parseInt(process.env.PORT || "5000", 10);
@@ -52,6 +54,9 @@ async function bootstrap() {
   // 5. Verify email service
   await verifyEmailConnection();
 
+  // Initialize Firebase Admin for Push Notifications
+  initFirebase();
+
   // 6. Start HTTP server
   const server = app.listen(PORT, () => {
     logger.info(`✅ VentSafe API running on port ${PORT}`);
@@ -61,6 +66,10 @@ async function bootstrap() {
     logger.info(`   Counsellor:   http://localhost:${PORT}/api/counsellor`);
     logger.info(`   Admin:        http://localhost:${PORT}/api/admin`);
   });
+
+  // 7. Init WebSockets
+  initSockets(server);
+
 
   // ─── Graceful Shutdown ────────────────────────────────────────────────────
 

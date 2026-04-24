@@ -1,0 +1,63 @@
+export interface AdminRecord {
+    id: string;
+    username: string;
+    email: string;
+    full_name: string;
+    is_super_admin: boolean;
+    is_active: boolean;
+    last_login?: Date;
+    created_at: Date;
+}
+export declare function seedFirstAdmin(): Promise<void>;
+export declare function findAdminByUsername(username: string): Promise<any>;
+export declare function findAdminById(id: string): Promise<AdminRecord | null>;
+export declare function updateAdminLastLogin(id: string): Promise<void>;
+export declare function createAdmin(payload: {
+    username: string;
+    password: string;
+    email: string;
+    fullName: string;
+}, createdById: string): Promise<AdminRecord>;
+export declare function listAdmins(): Promise<AdminRecord[]>;
+export declare function deactivateAdmin(id: string, requestingAdminId: string): Promise<void>;
+export declare function promoteToSuperAdmin(id: string, requestingAdminId: string): Promise<void>;
+export declare function demoteFromSuperAdmin(id: string, requestingAdminId: string): Promise<void>;
+export declare function getDashboardStats(): Promise<{
+    totalStudents: number;
+    totalCounsellors: number;
+    pendingApplications: number;
+    approvedApplications: number;
+    rejectedApplications: number;
+}>;
+export declare function getAllApplications(status?: string): Promise<any[]>;
+export declare function getPendingApplications(): Promise<any[]>;
+export declare function approveApplication(applicationId: string, adminId: string): Promise<void>;
+export declare function rejectApplication(applicationId: string, adminId: string, reason?: string): Promise<void>;
+export interface UserRecord {
+    id: string;
+    anonymous_id: string;
+    anonymous_name: string;
+    gender: string;
+    role: string;
+    is_active: boolean;
+    is_online: boolean;
+    signup_status: string;
+    last_seen?: Date;
+    created_at: Date;
+    tier?: string;
+    specialisations?: string[];
+    counsellor_status?: string;
+}
+export declare function getUsers(filters: {
+    role?: string;
+    gender?: string;
+    status?: string;
+    sort?: string;
+    page?: number;
+    limit?: number;
+}): Promise<{
+    users: UserRecord[];
+    total: number;
+}>;
+export declare function setUserActiveStatus(userId: string, isActive: boolean, adminId: string): Promise<void>;
+//# sourceMappingURL=adminService.d.ts.map
