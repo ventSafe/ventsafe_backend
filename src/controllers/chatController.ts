@@ -124,7 +124,7 @@ export const getActiveSessions = async (req: AuthRequest, res: Response): Promis
     const otherRole = role === "student" ? "counsellor_id" : "student_id";
 
     const sessionsRes = await pool.query(
-      `SELECT cs.id, cs.status, cs.updated_at, u.anonymous_name, u.public_key, u.is_online 
+      `SELECT cs.id, cs.status, cs.updated_at, u.id as other_user_id, u.anonymous_name, u.public_key, u.is_online 
         FROM chat_sessions cs
         JOIN users u ON u.id = cs.${otherRole}
         WHERE cs.${roleFilter} = $1

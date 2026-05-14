@@ -49,10 +49,14 @@ function getClientIP(req: Request): string {
 
 export async function signup(req: Request, res: Response, next: NextFunction) {
   try {
-    const { gender, agreeToTerms } = req.body;
+    const { gender, agreeToTerms, publicKey } = req.body;
 
     if (!agreeToTerms) {
       throw new AppError('You must agree to the terms of service.', 400, 'TERMS_NOT_AGREED');
+    }
+
+    if (!publicKey || typeof publicKey !== 'string') {
+      throw new AppError('Public key is required.', 400, 'MISSING_PUBLIC_KEY');
     }
 
     if (!['male', 'female'].includes(gender)) {
@@ -62,7 +66,7 @@ export async function signup(req: Request, res: Response, next: NextFunction) {
     const role = req.body.role === 'counsellor_pending' ? 'counsellor_pending' : 'student';
 
     const result = await signupService(
-      { gender, agreeToTerms, role },
+      { publicKey, gender, agreeToTerms, role },
       getClientIP(req),
       req.headers['user-agent']
     );
@@ -87,7 +91,6 @@ export async function signup(req: Request, res: Response, next: NextFunction) {
       res,
       {
         user: result.user,
-        keyPair: result.keyPair,  // One-time key delivery
         token: result.token,
       },
       result.message,
@@ -395,52 +398,6 @@ export async function pinConfirmed(req: Request, res: Response, next: NextFuncti
   }
 }
 
-// ─── POST /auth/update-name ───────────────────────────────────────────────────
-// Called before logout when user wants to change their anonymous name.
-// Must be called while the user still has a valid token.
-
-export async function updateAnonymousName(req: Request, res: Response, next: NextFunction) {
-  try {
-    if (!req.user?.userId) {
-      throw new AppError('Not authenticated.', 401, 'UNAUTHENTICATED');
-    }
-
-    const { anonymousName } = req.body;
-    if (!anonymousName || typeof anonymousName !== 'string' || anonymousName.trim().length < 2) {
-      throw new AppError('A valid name is required.', 400, 'INVALID_NAME');
-    }
-
-    // Validate name is from the allowed list
-    const MALE_NAMES = [
-      'Emeka', 'Chidi', 'Tunde', 'Kola', 'Femi', 'Bayo', 'Seun', 'Tobi',
-      'Dele', 'Wale', 'Ade', 'Gbenga', 'Kunle', 'Rotimi', 'Lanre', 'Biodun',
-      'Ifeanyi', 'Uche', 'Obinna', 'Chidera', 'Nnamdi', 'Ikenna', 'Chukwu',
-      'Aminu', 'Ibrahim', 'Musa', 'Yusuf', 'Abdullahi', 'Suleiman', 'Abubakar',
-    ];
-    const FEMALE_NAMES = [
-      'Adaeze', 'Chisom', 'Ngozi', 'Amaka', 'Ify', 'Ifeoma', 'Chiamaka',
-      'Temi', 'Bisi', 'Yemi', 'Sola', 'Folake', 'Ronke', 'Funmi', 'Shade',
-      'Kemi', 'Lola', 'Toyin', 'Dupe', 'Nneka', 'Obiageli', 'Chinwe',
-      'Fatima', 'Aisha', 'Zainab', 'Hauwa', 'Maryam', 'Halima', 'Ramatu',
-    ];
-    const ALL_NAMES = [...MALE_NAMES, ...FEMALE_NAMES];
-
-    if (!ALL_NAMES.includes(anonymousName.trim())) {
-      throw new AppError('Name must be from the allowed list.', 400, 'INVALID_NAME');
-    }
-
-    await query(
-      `UPDATE users SET anonymous_name = $1, updated_at = NOW() WHERE id = $2`,
-      [anonymousName.trim(), req.user.userId]
-    );
-
-    logger.info('Anonymous name updated', { userId: req.user.userId, newName: anonymousName });
-
-    return sendSuccess(res, { anonymousName: anonymousName.trim() }, 'Name updated successfully.');
-  } catch (error) {
-    next(error);
-  }
-}
 
 // ─── POST /auth/check-account ─────────────────────────────────────────────────
 // Public endpoint — accepts a public key, checks if it exists in the DB.

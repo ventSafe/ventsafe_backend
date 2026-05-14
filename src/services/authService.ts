@@ -11,7 +11,6 @@ import {
   deriveAnonymousId,
   computePublicKeyFingerprint,
   createDID,
-  generateAnonymousName,
   isValidPublicKey,
   isValidPrivateKey,
 } from "../blockchain/keys";
@@ -49,17 +48,21 @@ export async function signupService(
   ipAddress?: string,
   userAgent?: string,
 ): Promise<SignupResponse> {
-  const { gender } = data;
+  const { gender, publicKey } = data;
 
-  // 1. Generate key pair
-  const keyPair = generateKeyPair();
-  logger.debug("Key pair generated for signup");
+  if (!isValidPublicKey(publicKey)) {
+    throw new AppError("Invalid public key format.", 400, "INVALID_PUBLIC_KEY");
+  }
 
-  // 2. Derive identifiers from public key
-  const anonymousId = deriveAnonymousId(keyPair.publicKey);
-  const fingerprint = computePublicKeyFingerprint(keyPair.publicKey);
-  const did = createDID(keyPair.publicKey);
-  const anonymousName = generateAnonymousName(gender, keyPair.publicKey);
+  logger.debug("Received public key for signup");
+
+  // 1. Derive identifiers from public key
+  const anonymousId = deriveAnonymousId(publicKey);
+  const fingerprint = computePublicKeyFingerprint(publicKey);
+  const did = createDID(publicKey);
+  const isCounsellor = data.role && (data.role.startsWith('counselor') || data.role.startsWith('counsellor'));
+  const prefix = isCounsellor ? 'Counsellor' : 'Student';
+  const anonymousName = `${prefix}_${fingerprint.replace(/:/g, '').substring(0, 8)}`;
 
   // 3. Check for existing user (edge case: fingerprint collision)
   const existing = await findUserByPublicKeyFingerprint(fingerprint);
@@ -71,10 +74,10 @@ export async function signupService(
     );
   }
 
-  // 4. Create user in DB — private key is NEVER stored
+  // 3. Create user in DB
   const user = await createUser({
     anonymous_id: anonymousId,
-    public_key: keyPair.publicKey,
+    public_key: publicKey,
     public_key_fingerprint: fingerprint,
     gender,
     role: data.role || "student",
@@ -82,8 +85,8 @@ export async function signupService(
     agreed_to_terms: true, // Validated above — user explicitly agreed
   });
 
-  // 5. Save blockchain identity (DID)
-  await saveBlockchainIdentity(user.id, did, keyPair.publicKey);
+  // 4. Save blockchain identity (DID)
+  await saveBlockchainIdentity(user.id, did, publicKey);
 
   // 6. Generate JWT tokens
   const tokens = generateTokenPair({
@@ -107,11 +110,9 @@ export async function signupService(
 
   return {
     user: toPublicUser(user),
-    keyPair, // Private key handed to client exactly once
     token: tokens.token,
     refreshToken: tokens.refreshToken,
-    message:
-      "Account created successfully. Save your private key — it cannot be recovered!",
+    message: "Account created successfully.",
   };
 }
 

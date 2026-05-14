@@ -2,6 +2,7 @@ import { Server as SocketIOServer } from "socket.io";
 import { Server as HttpServer } from "http";
 import { createAdapter } from "@socket.io/redis-adapter";
 import { getRedisClient } from "../config/redis";
+import { pool } from "../config/database";
 import jwt from "jsonwebtoken";
 import logger from "../utils/logger";
 import { markUserOnline, markUserOffline } from "./presence";
@@ -52,7 +53,7 @@ export function initSockets(server: HttpServer): void {
       const decoded = jwt.verify(
         token,
         process.env.JWT_SECRET || "default_secret"
-      ) as { id: string; role: string; anonymous_id?: string };
+      ) as { userId: string; role: string; anonymousId?: string };
       
       socket.data.user = decoded;
       next();
@@ -62,7 +63,7 @@ export function initSockets(server: HttpServer): void {
   });
 
   io.on("connection", async (socket) => {
-    const userId = socket.data.user.id;
+    const userId = socket.data.user.userId;
     logger.debug(`🔌 Socket connected: ${userId} (${socket.id})`);
 
     // Mark online in DB and Redis
@@ -74,19 +75,35 @@ export function initSockets(server: HttpServer): void {
     // Chat Message Events
     socket.on("send_message", async (data, callback) => {
       try {
-        // e.g. { receiverId: string, encryptedBlob: string, wrappedSenderKey: string, wrappedReceiverKey: string, sessionId: string }
-        // For now, we relay the message. DB insertion will be handled in separate controllers/services
         const { receiverId, messagePayload } = data;
+        const { session_id, encryptedBlob, wrappedAesKeySender, wrappedAesKeyRecipient } = messagePayload;
         
-        // Emit to the receiver's personal room
+        if (!session_id || !encryptedBlob || !wrappedAesKeySender || !wrappedAesKeyRecipient) {
+          throw new Error("Missing message payload fields");
+        }
+
+        // 1. Insert into DB
+        const insertRes = await pool.query(
+          `INSERT INTO chat_messages (session_id, sender_id, encrypted_blob, wrapped_aes_key_sender, wrapped_aes_key_recipient)
+           VALUES ($1, $2, $3, $4, $5) RETURNING id, created_at`,
+          [session_id, userId, encryptedBlob, wrappedAesKeySender, wrappedAesKeyRecipient]
+        );
+
+        const savedMessage = insertRes.rows[0];
+
+        // 2. Emit to the receiver's personal room
         io.to(`user:${receiverId}`).emit("receive_message", {
+          id: savedMessage.id,
+          session_id,
           senderId: userId,
-          ...messagePayload,
-          timestamp: new Date().toISOString()
+          encryptedBlob,
+          wrappedAesKeySender,
+          wrappedAesKeyRecipient,
+          timestamp: savedMessage.created_at
         });
 
-        // Let the sender know it reached the server
-        if (callback) callback({ status: "delivered" });
+        // 3. Let the sender know it reached the server
+        if (callback) callback({ status: "delivered", id: savedMessage.id });
 
         // TODO: Trigger Firebase Push Notification if user is offline!
       } catch (error) {

@@ -9,7 +9,6 @@ import {
   logout,
   logoutAll,
   getMe,
-  updateAnonymousName,
   checkAccount,
   heartbeat,
   checkAssociatedAccount,
@@ -63,7 +62,6 @@ router.post("/logout/all", authenticate, logoutAll);
  * @access Private
  */
 router.get("/me", authenticate, getMe);
-router.post("/update-name", authenticate, updateAnonymousName);
 
 /**
  * @route  POST /api/auth/check-account

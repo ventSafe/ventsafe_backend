@@ -46,6 +46,7 @@ export interface KeyPair {
 // ─── Auth Request / Response Types ───────────────────────────────────────────
 
 export interface SignupRequest {
+  publicKey: string;
   gender: "male" | "female";
   agreeToTerms: boolean;
   role?: "student" | "counsellor_pending";
@@ -53,7 +54,6 @@ export interface SignupRequest {
 
 export interface SignupResponse {
   user: PublicUser;
-  keyPair: KeyPair;
   token: string;
   refreshToken: string;
   message: string;

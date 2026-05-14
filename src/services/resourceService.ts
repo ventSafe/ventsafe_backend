@@ -57,7 +57,10 @@ export async function getResources(
   const { category, search, page = 1, limit = 20 } = filters;
   const offset = (page - 1) * limit;
 
-  const conditions: string[] = ['r.is_published = TRUE'];
+  const conditions: string[] = [
+    'r.is_published = TRUE',
+    `(r.author_id = $1 OR r.author_id IN (SELECT following_id FROM follows WHERE follower_id = $1))`
+  ];
   const params: (string | number)[] = [viewerUserId];
   let paramIdx = 2;
 

@@ -13,6 +13,7 @@ import {
   getActiveStudentsHandler,
   getFollowingHandler,
   getFollowerInsightsHandler,
+  getFollowerListHandler,
 } from "../controllers/postController";
 
 const counsellorsRouter = CounsellorRouter();
@@ -28,6 +29,7 @@ counsellorsRouter.get("/status", authenticate, getMyApplicationStatus);
 counsellorsRouter.get("/online", getOnlineCounsellorsHandler);
 counsellorsRouter.get("/following", getFollowingHandler);
 counsellorsRouter.get("/followers", getFollowerInsightsHandler);
+counsellorsRouter.get("/followers/list", getFollowerListHandler);
 counsellorsRouter.post("/:id/follow", followCounsellorHandler);
 counsellorsRouter.get("/students", getActiveStudentsHandler);
 

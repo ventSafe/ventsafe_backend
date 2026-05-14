@@ -443,4 +443,35 @@ export async function getFollowerInsightsHandler(
   }
 }
 
+// ─── GET /api/counsellors/followers/list ─────────────────────────────────────
+// Returns the actual list of followers for the counsellor sidebar
+
+export async function getFollowerListHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const user = requireUser(req);
+    const { query: dbQuery } = await import("../config/database");
+    const rows = await dbQuery<{
+      id: string;
+      anonymous_name: string;
+      is_online: boolean;
+      public_key: string;
+    }>(
+      `SELECT u.id, u.anonymous_name, u.public_key,
+              (u.is_online AND u.last_seen >= NOW() - INTERVAL '5 minutes') AS is_online
+       FROM follows f
+       JOIN users u ON u.id = f.follower_id
+       WHERE f.following_id = $1 AND u.is_active = TRUE
+       ORDER BY u.anonymous_name ASC`,
+      [user.userId],
+    );
+    sendSuccess(res, { followers: rows });
+  } catch (err) {
+    next(err);
+  }
+}
+
 logger.info("Post controller loaded");

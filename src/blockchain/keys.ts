@@ -1,26 +1,25 @@
-import forge from "node-forge";
+import { ethers } from "ethers";
 import crypto from "crypto";
 import { KeyPair } from "../types";
 import logger from "../utils/logger";
+import forge from "node-forge";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-const KEY_SIZE = 2048; // RSA key size in bits
 const DID_METHOD = "did:ventsafe";
 
 // ─── Key Generation ───────────────────────────────────────────────────────────
 
 /**
- * Generates an RSA-2048 key pair for anonymous identity.
+ * Generates an ECDSA secp256k1 key pair for anonymous identity using ethers.
  * Private key is NEVER stored server-side.
  */
 export function generateKeyPair(): KeyPair {
-  logger.debug("Generating RSA-2048 key pair");
+  logger.debug("Generating secp256k1 key pair");
 
-  const keypair = forge.pki.rsa.generateKeyPair({ bits: KEY_SIZE, e: 0x10001 });
-
-  const publicKey = forge.pki.publicKeyToPem(keypair.publicKey);
-  const privateKey = forge.pki.privateKeyToPem(keypair.privateKey);
+  const wallet = ethers.Wallet.createRandom();
+  const publicKey = wallet.publicKey;
+  const privateKey = wallet.privateKey;
   const fingerprint = computePublicKeyFingerprint(publicKey);
 
   return { publicKey, privateKey, fingerprint };
@@ -28,16 +27,10 @@ export function generateKeyPair(): KeyPair {
 
 /**
  * Computes SHA-256 fingerprint of a public key (used as stable identifier).
- * Normalises the PEM before hashing — strips headers and all whitespace so
- * that copy-pasted keys with different line endings still produce the same
- * fingerprint as the original server-generated key.
  */
-export function computePublicKeyFingerprint(publicKeyPem: string): string {
-  // Strip PEM headers/footers and ALL whitespace — hash only the raw base64
-  const normalized = publicKeyPem
-    .replace(/-----BEGIN PUBLIC KEY-----/, "")
-    .replace(/-----END PUBLIC KEY-----/, "")
-    .replace(/\s+/g, "");
+export function computePublicKeyFingerprint(publicKeyHex: string): string {
+  // Normalize by removing '0x' and lowercasing
+  const normalized = publicKeyHex.replace(/^0x/i, "").toLowerCase();
 
   const hash = crypto.createHash("sha256").update(normalized).digest("hex");
   // Format as colons like SSH fingerprint: ab:cd:ef:...
@@ -48,8 +41,8 @@ export function computePublicKeyFingerprint(publicKeyPem: string): string {
  * Derives a deterministic anonymous ID from the public key fingerprint.
  * This is safe to store — it's one-way.
  */
-export function deriveAnonymousId(publicKeyPem: string): string {
-  const fingerprint = computePublicKeyFingerprint(publicKeyPem);
+export function deriveAnonymousId(publicKeyHex: string): string {
+  const fingerprint = computePublicKeyFingerprint(publicKeyHex);
   // Take first 32 hex chars of fingerprint (no colons) → format as UUID-like
   const hex = fingerprint.replace(/:/g, "").substring(0, 32);
   return `anon_${hex}`;
@@ -59,8 +52,8 @@ export function deriveAnonymousId(publicKeyPem: string): string {
  * Creates a W3C-compliant Decentralized Identifier (DID) from the public key.
  * Format: did:ventsafe:<fingerprint-short>
  */
-export function createDID(publicKeyPem: string): string {
-  const fingerprint = computePublicKeyFingerprint(publicKeyPem);
+export function createDID(publicKeyHex: string): string {
+  const fingerprint = computePublicKeyFingerprint(publicKeyHex);
   const shortId = fingerprint.replace(/:/g, "").substring(0, 24);
   return `${DID_METHOD}:${shortId}`;
 }
@@ -69,33 +62,21 @@ export function createDID(publicKeyPem: string): string {
 
 /**
  * Verifies that a private key corresponds to a given public key.
- * Used during login — we sign a challenge and verify it.
+ * Used during login.
  * Private key is used in memory only and immediately discarded.
  */
 export function verifyKeyPair(
-  publicKeyPem: string,
-  privateKeyPem: string,
+  publicKeyHex: string,
+  privateKeyHex: string,
 ): boolean {
   try {
-    // Parse both keys
-    const publicKey = forge.pki.publicKeyFromPem(publicKeyPem);
-    const privateKey = forge.pki.privateKeyFromPem(privateKeyPem);
-
-    // Create a challenge string
-    const challenge = `ventsafe-auth-${Date.now()}`;
-    const md = forge.md.sha256.create();
-    md.update(challenge, "utf8");
-
-    // Sign with private key
-    const signature = (privateKey as forge.pki.rsa.PrivateKey).sign(md);
-
-    // Verify with public key
-    const verifyMd = forge.md.sha256.create();
-    verifyMd.update(challenge, "utf8");
-    const isValid = (publicKey as forge.pki.rsa.PublicKey).verify(
-      verifyMd.digest().bytes(),
-      signature,
-    );
+    const signingKey = new ethers.SigningKey(privateKeyHex);
+    // HDNodeWallet stores the COMPRESSED public key (0x02/0x03, 68 chars).
+    // ethers.Wallet.publicKey returns the UNCOMPRESSED key (0x04, 132 chars).
+    // We must compare against compressedPublicKey so they match.
+    const isValid =
+      signingKey.compressedPublicKey.toLowerCase() ===
+      publicKeyHex.toLowerCase();
 
     logger.debug("Key pair verification result", { isValid });
     return isValid;
@@ -108,24 +89,25 @@ export function verifyKeyPair(
 }
 
 /**
- * Validates that a PEM string is a valid RSA public key.
+ * Validates that a hex string is a valid secp256k1 public key.
  */
-export function isValidPublicKey(pem: string): boolean {
+export function isValidPublicKey(hex: string): boolean {
   try {
-    forge.pki.publicKeyFromPem(pem);
-    return true;
+    if (!hex || !hex.startsWith("0x")) return false;
+    // Ethers v6 compressed public key:   0x + 33 bytes = 68 chars
+    // Ethers v6 uncompressed public key: 0x + 65 bytes = 132 chars
+    return hex.length === 68 || hex.length === 132;
   } catch {
     return false;
   }
 }
 
 /**
- * Validates that a PEM string is a valid RSA private key.
+ * Validates that a hex string is a valid secp256k1 private key.
  */
-export function isValidPrivateKey(pem: string): boolean {
+export function isValidPrivateKey(hex: string): boolean {
   try {
-    forge.pki.privateKeyFromPem(pem);
-    return true;
+    return hex.startsWith("0x") && hex.length === 66;
   } catch {
     return false;
   }
@@ -174,86 +156,3 @@ export function aesDecrypt(encryptedBase64: string, key: string): string {
   return decipher.output.toString();
 }
 
-// ─── Anonymous Name Generator ─────────────────────────────────────────────────
-
-const MALE_NAMES = [
-  "Emeka",
-  "Chidi",
-  "Tunde",
-  "Kola",
-  "Femi",
-  "Bayo",
-  "Seun",
-  "Tobi",
-  "Dele",
-  "Wale",
-  "Ade",
-  "Gbenga",
-  "Kunle",
-  "Rotimi",
-  "Lanre",
-  "Biodun",
-  "Ifeanyi",
-  "Uche",
-  "Obinna",
-  "Chidera",
-  "Nnamdi",
-  "Ikenna",
-  "Chukwu",
-  "Aminu",
-  "Ibrahim",
-  "Musa",
-  "Yusuf",
-  "Abdullahi",
-  "Suleiman",
-  "Abubakar",
-];
-
-const FEMALE_NAMES = [
-  "Adaeze",
-  "Chisom",
-  "Ngozi",
-  "Amaka",
-  "Ify",
-  "Ifeoma",
-  "Chiamaka",
-  "Temi",
-  "Bisi",
-  "Yemi",
-  "Sola",
-  "Folake",
-  "Ronke",
-  "Funmi",
-  "Shade",
-  "Kemi",
-  "Lola",
-  "Toyin",
-  "Dupe",
-  "Nneka",
-  "Obiageli",
-  "Chinwe",
-  "Fatima",
-  "Aisha",
-  "Zainab",
-  "Hauwa",
-  "Maryam",
-  "Halima",
-  "Ramatu",
-];
-
-/**
- * Generates a deterministic anonymous Nigerian name based on public key fingerprint.
- * Same key always gets the same name.
- */
-export function generateAnonymousName(
-  gender: "male" | "female",
-  publicKeyPem: string,
-): string {
-  const fingerprint = computePublicKeyFingerprint(publicKeyPem);
-  const names = gender === "male" ? MALE_NAMES : FEMALE_NAMES;
-
-  // Use fingerprint to deterministically pick a name
-  const index =
-    parseInt(fingerprint.replace(/:/g, "").substring(0, 4), 16) % names.length;
-  return names[index];
-}
