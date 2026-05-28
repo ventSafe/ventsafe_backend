@@ -199,6 +199,8 @@ export async function loginService(
 
   // Update last_seen and online status on every login
   await updateUserOnlineStatus(user.id, true);
+  user.is_online = true;
+  user.last_seen = new Date();
 
   // Only mark signup complete for students and approved counsellors
   // counsellor_pending must go through admin approval first
