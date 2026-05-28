@@ -36,7 +36,7 @@ export async function sendPushNotification(userId: string, title: string, body: 
 
     if (tokensResult.rows.length === 0) return;
 
-    const tokens = tokensResult.rows.map(row => row.fcm_token);
+    const tokens = tokensResult.rows.map((row: any) => row.fcm_token);
 
     const message = {
       notification: { title, body },

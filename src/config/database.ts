@@ -32,7 +32,7 @@ pool.on("connect", () => {
   logger.debug("PostgreSQL: New client connected to pool");
 });
 
-pool.on("error", (err) => {
+pool.on("error", (err: Error) => {
   // Log but don't exit — let the pool recover
   logger.error("PostgreSQL: Unexpected error on idle client", {
     error: err.message,
