@@ -40,9 +40,24 @@ app.use(
 
 // ─── CORS ─────────────────────────────────────────────────────────────────────
 
+// Build allowed-origins list from env (comma-separated for multiple)
+const allowedOrigins = (process.env.FRONTEND_URL || "http://localhost:3000")
+  .split(",")
+  .map((o) => o.trim())
+  .filter(Boolean);
+
 app.use(
   cors({
-    origin: process.env.FRONTEND_URL || "http://localhost:3000",
+    origin: (origin, callback) => {
+      // Allow requests with no origin (server-to-server, curl, mobile apps)
+      if (!origin) return callback(null, true);
+      if (allowedOrigins.some((allowed) => origin === allowed || origin.endsWith(allowed.replace(/^https?:\/\//, ".")))) {
+        return callback(null, true);
+      }
+      // In development allow everything
+      if (process.env.NODE_ENV !== "production") return callback(null, true);
+      callback(new Error(`CORS: ${origin} not allowed`));
+    },
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"],

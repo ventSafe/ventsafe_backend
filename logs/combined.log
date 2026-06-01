@@ -25459,3 +25459,25 @@
 {"level":"info","message":"   Counsellor:   http://localhost:5000/api/counsellor","service":"ventsafe-api","timestamp":"2026-05-29 02:53:56"}
 {"level":"info","message":"   Admin:        http://localhost:5000/api/admin","service":"ventsafe-api","timestamp":"2026-05-29 02:53:56"}
 {"level":"info","message":"📡 Socket.IO Redis Adapter initialized","service":"ventsafe-api","timestamp":"2026-05-29 02:53:56"}
+{"level":"info","message":"Post controller loaded","service":"ventsafe-api","timestamp":"2026-06-01 07:39:50"}
+{"level":"info","message":"🚀 Starting VentSafe API...","service":"ventsafe-api","timestamp":"2026-06-01 07:39:54"}
+{"level":"info","message":"PostgreSQL: Connection healthy","service":"ventsafe-api","timestamp":"2026-06-01 07:39:56"}
+{"level":"info","message":"Running database migrations...","service":"ventsafe-api","timestamp":"2026-06-01 07:39:56"}
+{"level":"info","message":"✅ All migrations completed successfully","service":"ventsafe-api","timestamp":"2026-06-01 07:40:18"}
+{"level":"info","message":"Admin already exists — skipping seed","service":"ventsafe-api","timestamp":"2026-06-01 07:40:19"}
+{"level":"info","message":"Redis: Connected","service":"ventsafe-api","timestamp":"2026-06-01 07:40:20"}
+{"level":"info","message":"Redis: Ready","service":"ventsafe-api","timestamp":"2026-06-01 07:40:20"}
+{"level":"info","message":"✅ Email service connected (Gmail SMTP)","service":"ventsafe-api","timestamp":"2026-06-01 07:40:22"}
+{"level":"info","message":"🔥 Firebase Admin initialized successfully","service":"ventsafe-api","timestamp":"2026-06-01 07:40:22"}
+{"level":"info","message":"📡 Socket.IO server initialized","service":"ventsafe-api","timestamp":"2026-06-01 07:40:22"}
+{"level":"info","message":"✅ VentSafe API running on port 5000","service":"ventsafe-api","timestamp":"2026-06-01 07:40:22"}
+{"level":"info","message":"   Environment: production","service":"ventsafe-api","timestamp":"2026-06-01 07:40:22"}
+{"level":"info","message":"   Health check: http://localhost:5000/health","service":"ventsafe-api","timestamp":"2026-06-01 07:40:22"}
+{"level":"info","message":"   Auth API:     http://localhost:5000/api/auth","service":"ventsafe-api","timestamp":"2026-06-01 07:40:22"}
+{"level":"info","message":"   Counsellor:   http://localhost:5000/api/counsellor","service":"ventsafe-api","timestamp":"2026-06-01 07:40:22"}
+{"level":"info","message":"   Admin:        http://localhost:5000/api/admin","service":"ventsafe-api","timestamp":"2026-06-01 07:40:22"}
+{"level":"info","message":"📡 Socket.IO Redis Adapter initialized","service":"ventsafe-api","timestamp":"2026-06-01 07:40:23"}
+{"error":"read ECONNRESET","level":"error","message":"Redis error","service":"ventsafe-api","timestamp":"2026-06-01 08:06:11"}
+{"level":"warn","message":"Redis: Reconnecting...","service":"ventsafe-api","timestamp":"2026-06-01 08:06:11"}
+{"level":"info","message":"Redis: Connected","service":"ventsafe-api","timestamp":"2026-06-01 08:06:14"}
+{"level":"info","message":"Redis: Ready","service":"ventsafe-api","timestamp":"2026-06-01 08:06:14"}
