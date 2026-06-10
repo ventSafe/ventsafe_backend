@@ -26,6 +26,7 @@ export interface PostReactionResult {
 export interface RepostResult {
   reposted: boolean;
   reposts_count: number;
+  repost_id?: string;
 }
 
 export interface CommentLikeResult {
@@ -374,15 +375,17 @@ export async function toggleRepost(
     [postId, userId],
   );
 
+  let newRepostId: string | undefined;
+
   if (existingRepost) {
     // Undo repost
     await query(`DELETE FROM posts WHERE id = $1`, [existingRepost.id]);
     // Trigger sync_independent_reposts_count handles the count on originalPost
   } else {
     // Create independent repost
-    await query(
+    const insertRes = await query<{ id: string }>(
       `INSERT INTO posts (user_id, content, category, privacy, intensity_level, reposted_from_id)
-       VALUES ($1, '', $2, $3, $4, $5)`,
+       VALUES ($1, '', $2, $3, $4, $5) RETURNING id`,
       [
         userId,
         originalPost.category,
@@ -391,6 +394,7 @@ export async function toggleRepost(
         originalPost.id,
       ],
     );
+    newRepostId = insertRes[0].id;
     // Trigger handles posts.reposts_count on originalPost
   }
 
@@ -402,6 +406,7 @@ export async function toggleRepost(
   return {
     reposted: !existingRepost,
     reposts_count: updated?.reposts_count ?? 0,
+    repost_id: newRepostId,
   };
 }
 
