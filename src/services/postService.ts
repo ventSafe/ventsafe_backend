@@ -175,11 +175,11 @@ export async function getFeed(
        p.reposts_count,
        p.is_flagged,
        p.created_at,
-       -- Author of the feed item
-       p.user_id            AS author_id,
-       u.anonymous_name     AS author_name,
-       u.role               AS author_role,
-       cv.tier              AS author_tier,
+       -- Original Author of the content
+       COALESCE(origin.user_id, p.user_id) AS author_id,
+       COALESCE(ou.anonymous_name, u.anonymous_name) AS author_name,
+       COALESCE(ou.role, u.role) AS author_role,
+       COALESCE(ocv.tier, cv.tier) AS author_tier,
        -- Viewer specific state (targets the specific feed item ID)
        EXISTS (
          SELECT 1 FROM post_likes pl
@@ -191,7 +191,7 @@ export async function getFeed(
        )                    AS viewer_has_disliked,
        EXISTS (
          SELECT 1 FROM posts pr
-         WHERE pr.reposted_from_id = p.id AND pr.user_id = $1
+         WHERE pr.reposted_from_id = COALESCE(p.reposted_from_id, p.id) AND pr.user_id = $1
        )                    AS viewer_has_reposted,
        -- Repost Context: if p.reposted_from_id is set, it's a repost.
        -- In this new model, p is the "Repost" entry, and its author is the reposter.
@@ -208,6 +208,8 @@ export async function getFeed(
      LEFT JOIN users ou ON ou.id = origin.user_id
      LEFT JOIN counsellor_verifications cv
        ON cv.user_id = u.id AND cv.status = 'approved'
+     LEFT JOIN counsellor_verifications ocv
+       ON ocv.user_id = ou.id AND ocv.status = 'approved'
      WHERE ${privacyFilter} ${categoryFilter} ${authorPostsFilter}
      ORDER BY p.created_at DESC
      LIMIT $2 OFFSET $3`,
