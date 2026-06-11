@@ -1,3 +1,4 @@
+import { Request } from "express";
 export interface User {
     id: string;
     anonymous_id: string;
@@ -36,13 +37,13 @@ export interface KeyPair {
     fingerprint: string;
 }
 export interface SignupRequest {
+    publicKey: string;
     gender: "male" | "female";
     agreeToTerms: boolean;
     role?: "student" | "counsellor_pending";
 }
 export interface SignupResponse {
     user: PublicUser;
-    keyPair: KeyPair;
     token: string;
     refreshToken: string;
     message: string;
@@ -142,7 +143,7 @@ export declare class AppError extends Error {
     code?: string | undefined;
     constructor(message: string, statusCode?: number, code?: string | undefined);
 }
-export interface AuthenticatedRequest extends Express.Request {
+export interface AuthenticatedRequest extends Request {
     user?: JWTPayload;
     userId?: string;
     anonymousId?: string;
@@ -261,7 +262,7 @@ export interface CounsellorApplicationView {
     gender: "male" | "female";
 }
 export type PostPrivacy = 'private' | 'following_counsellors' | 'all_counsellors' | 'public';
-export type PostCategory = 'general' | 'academic_pressure' | 'financial_stress' | 'relationships' | 'family_issues' | 'health_concerns' | 'career_anxiety' | 'loneliness';
+export type PostCategory = 'general' | 'academic_pressure' | 'financial_stress' | 'relationships' | 'family_issues' | 'health_concerns' | 'career_anxiety' | 'loneliness' | 'counsellor_tip';
 export type AiRiskLevel = 'low' | 'moderate' | 'high' | 'critical';
 export type MoodValue = 'very-bad' | 'bad' | 'neutral' | 'good' | 'very-good';
 export interface Post {

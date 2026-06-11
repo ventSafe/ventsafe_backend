@@ -12,10 +12,10 @@ exports.getMe = getMe;
 exports.verifyKeys = verifyKeys;
 exports.deleteAccount = deleteAccount;
 exports.pinConfirmed = pinConfirmed;
-exports.updateAnonymousName = updateAnonymousName;
 exports.checkAccount = checkAccount;
 exports.heartbeat = heartbeat;
 exports.checkAssociatedAccount = checkAssociatedAccount;
+exports.updateAnonymousName = updateAnonymousName;
 const authService_1 = require("../services/authService");
 const keys_1 = require("../blockchain/keys");
 const jwt_1 = require("../utils/jwt");
@@ -40,15 +40,18 @@ function getClientIP(req) {
 // ─── POST /auth/signup ────────────────────────────────────────────────────────
 async function signup(req, res, next) {
     try {
-        const { gender, agreeToTerms } = req.body;
+        const { gender, agreeToTerms, publicKey } = req.body;
         if (!agreeToTerms) {
             throw new types_1.AppError('You must agree to the terms of service.', 400, 'TERMS_NOT_AGREED');
+        }
+        if (!publicKey || typeof publicKey !== 'string') {
+            throw new types_1.AppError('Public key is required.', 400, 'MISSING_PUBLIC_KEY');
         }
         if (!['male', 'female'].includes(gender)) {
             throw new types_1.AppError('Gender must be "male" or "female".', 400, 'INVALID_GENDER');
         }
         const role = req.body.role === 'counsellor_pending' ? 'counsellor_pending' : 'student';
-        const result = await (0, authService_1.signupService)({ gender, agreeToTerms, role }, getClientIP(req), req.headers['user-agent']);
+        const result = await (0, authService_1.signupService)({ publicKey, gender, agreeToTerms, role }, getClientIP(req), req.headers['user-agent']);
         // Set refresh token as httpOnly cookie
         res.cookie('refreshToken', result.refreshToken, {
             httpOnly: true,
@@ -65,7 +68,6 @@ async function signup(req, res, next) {
         });
         return sendSuccess(res, {
             user: result.user,
-            keyPair: result.keyPair, // One-time key delivery
             token: result.token,
         }, result.message, 201);
     }
@@ -315,43 +317,6 @@ async function pinConfirmed(req, res, next) {
         next(error);
     }
 }
-// ─── POST /auth/update-name ───────────────────────────────────────────────────
-// Called before logout when user wants to change their anonymous name.
-// Must be called while the user still has a valid token.
-async function updateAnonymousName(req, res, next) {
-    try {
-        if (!req.user?.userId) {
-            throw new types_1.AppError('Not authenticated.', 401, 'UNAUTHENTICATED');
-        }
-        const { anonymousName } = req.body;
-        if (!anonymousName || typeof anonymousName !== 'string' || anonymousName.trim().length < 2) {
-            throw new types_1.AppError('A valid name is required.', 400, 'INVALID_NAME');
-        }
-        // Validate name is from the allowed list
-        const MALE_NAMES = [
-            'Emeka', 'Chidi', 'Tunde', 'Kola', 'Femi', 'Bayo', 'Seun', 'Tobi',
-            'Dele', 'Wale', 'Ade', 'Gbenga', 'Kunle', 'Rotimi', 'Lanre', 'Biodun',
-            'Ifeanyi', 'Uche', 'Obinna', 'Chidera', 'Nnamdi', 'Ikenna', 'Chukwu',
-            'Aminu', 'Ibrahim', 'Musa', 'Yusuf', 'Abdullahi', 'Suleiman', 'Abubakar',
-        ];
-        const FEMALE_NAMES = [
-            'Adaeze', 'Chisom', 'Ngozi', 'Amaka', 'Ify', 'Ifeoma', 'Chiamaka',
-            'Temi', 'Bisi', 'Yemi', 'Sola', 'Folake', 'Ronke', 'Funmi', 'Shade',
-            'Kemi', 'Lola', 'Toyin', 'Dupe', 'Nneka', 'Obiageli', 'Chinwe',
-            'Fatima', 'Aisha', 'Zainab', 'Hauwa', 'Maryam', 'Halima', 'Ramatu',
-        ];
-        const ALL_NAMES = [...MALE_NAMES, ...FEMALE_NAMES];
-        if (!ALL_NAMES.includes(anonymousName.trim())) {
-            throw new types_1.AppError('Name must be from the allowed list.', 400, 'INVALID_NAME');
-        }
-        await (0, database_1.query)(`UPDATE users SET anonymous_name = $1, updated_at = NOW() WHERE id = $2`, [anonymousName.trim(), req.user.userId]);
-        logger_1.default.info('Anonymous name updated', { userId: req.user.userId, newName: anonymousName });
-        return sendSuccess(res, { anonymousName: anonymousName.trim() }, 'Name updated successfully.');
-    }
-    catch (error) {
-        next(error);
-    }
-}
 // ─── POST /auth/check-account ─────────────────────────────────────────────────
 // Public endpoint — accepts a public key, checks if it exists in the DB.
 // Returns { exists: boolean, role: string | null } so the frontend can decide
@@ -406,6 +371,32 @@ async function checkAssociatedAccount(req, res, next) {
         const currentUserId = req.user?.userId;
         const result = await (0, authService_1.checkAssociatedAccountService)(anonymousName, targetRole, currentUserId);
         return sendSuccess(res, result, 'Check complete.');
+    }
+    catch (error) {
+        next(error);
+    }
+}
+// ─── PUT /auth/anonymous-name ──────────────────────────────────────────────────
+async function updateAnonymousName(req, res, next) {
+    try {
+        if (!req.user?.userId) {
+            throw new types_1.AppError('Not authenticated.', 401, 'UNAUTHENTICATED');
+        }
+        const { anonymousName } = req.body;
+        if (!anonymousName || typeof anonymousName !== 'string' || anonymousName.trim().length < 2 || anonymousName.trim().length > 30) {
+            throw new types_1.AppError('Anonymous name must be between 2 and 30 characters.', 400, 'INVALID_NAME');
+        }
+        const trimmedName = anonymousName.trim();
+        // Check if the name is already taken by another active user
+        const existingResult = await (0, database_1.query)('SELECT id FROM users WHERE anonymous_name = $1 AND id != $2 AND is_active = TRUE', [trimmedName, req.user.userId]);
+        if (existingResult.length > 0) {
+            throw new types_1.AppError('This anonymous name is already taken.', 400, 'NAME_TAKEN');
+        }
+        const updatedUser = await (0, userRepository_1.updateUser)(req.user.userId, { anonymous_name: trimmedName });
+        if (!updatedUser) {
+            throw new types_1.AppError('Failed to update anonymous name.', 500, 'UPDATE_FAILED');
+        }
+        return sendSuccess(res, { user: updatedUser }, 'Anonymous name updated successfully.');
     }
     catch (error) {
         next(error);

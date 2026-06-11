@@ -18,6 +18,7 @@ const admin_1 = __importDefault(require("./routes/admin"));
 const posts_1 = __importDefault(require("./routes/posts"));
 const resources_1 = __importDefault(require("./routes/resources"));
 const mood_1 = __importDefault(require("./routes/mood"));
+const chat_1 = __importDefault(require("./routes/chat"));
 const logger_1 = __importDefault(require("./utils/logger"));
 const app = (0, express_1.default)();
 // ─── Security ─────────────────────────────────────────────────────────────────
@@ -36,8 +37,24 @@ app.use((0, helmet_1.default)({
     },
 }));
 // ─── CORS ─────────────────────────────────────────────────────────────────────
+// Build allowed-origins list from env (comma-separated for multiple)
+const allowedOrigins = (process.env.FRONTEND_URL || "http://localhost:3000")
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean);
 app.use((0, cors_1.default)({
-    origin: process.env.FRONTEND_URL || "http://localhost:3000",
+    origin: (origin, callback) => {
+        // Allow requests with no origin (server-to-server, curl, mobile apps)
+        if (!origin)
+            return callback(null, true);
+        if (allowedOrigins.some((allowed) => origin === allowed || origin.endsWith(allowed.replace(/^https?:\/\//, ".")))) {
+            return callback(null, true);
+        }
+        // In development allow everything
+        if (process.env.NODE_ENV !== "production")
+            return callback(null, true);
+        callback(new Error(`CORS: ${origin} not allowed`));
+    },
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"],
@@ -75,6 +92,8 @@ app.use("/api/resources", resources_1.default);
 app.use("/api/mood", mood_1.default);
 app.use("/api/counsellor", counsellor_1.default); // singular — existing
 app.use("/api/counsellors", counsellor_1.default); // plural  — what the frontend calls
+// Real-Time Chat & "Double-Blind" Communication
+app.use("/api/chat", chat_1.default);
 // ─── Error Handling ───────────────────────────────────────────────────────────
 app.use(errorHandler_1.notFound);
 app.use(errorHandler_1.errorHandler);

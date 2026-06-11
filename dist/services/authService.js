@@ -25,32 +25,35 @@ const database_1 = require("../config/database");
  * 6. Return key pair to client (private key returned exactly once)
  */
 async function signupService(data, ipAddress, userAgent) {
-    const { gender } = data;
-    // 1. Generate key pair
-    const keyPair = (0, keys_1.generateKeyPair)();
-    logger_1.default.debug("Key pair generated for signup");
-    // 2. Derive identifiers from public key
-    const anonymousId = (0, keys_1.deriveAnonymousId)(keyPair.publicKey);
-    const fingerprint = (0, keys_1.computePublicKeyFingerprint)(keyPair.publicKey);
-    const did = (0, keys_1.createDID)(keyPair.publicKey);
-    const anonymousName = (0, keys_1.generateAnonymousName)(gender, keyPair.publicKey);
+    const { gender, publicKey } = data;
+    if (!(0, keys_1.isValidPublicKey)(publicKey)) {
+        throw new types_1.AppError("Invalid public key format.", 400, "INVALID_PUBLIC_KEY");
+    }
+    logger_1.default.debug("Received public key for signup");
+    // 1. Derive identifiers from public key
+    const anonymousId = (0, keys_1.deriveAnonymousId)(publicKey);
+    const fingerprint = (0, keys_1.computePublicKeyFingerprint)(publicKey);
+    const did = (0, keys_1.createDID)(publicKey);
+    const isCounsellor = data.role && (data.role.startsWith('counselor') || data.role.startsWith('counsellor'));
+    const prefix = isCounsellor ? 'Counsellor' : 'Student';
+    const anonymousName = `${prefix}_${fingerprint.replace(/:/g, '').substring(0, 8)}`;
     // 3. Check for existing user (edge case: fingerprint collision)
     const existing = await (0, userRepository_1.findUserByPublicKeyFingerprint)(fingerprint);
     if (existing) {
         throw new types_1.AppError("A user with this key fingerprint already exists. Please try again.", 409, "KEY_COLLISION");
     }
-    // 4. Create user in DB — private key is NEVER stored
+    // 3. Create user in DB
     const user = await (0, userRepository_1.createUser)({
         anonymous_id: anonymousId,
-        public_key: keyPair.publicKey,
+        public_key: publicKey,
         public_key_fingerprint: fingerprint,
         gender,
         role: data.role || "student",
         anonymous_name: anonymousName,
         agreed_to_terms: true, // Validated above — user explicitly agreed
     });
-    // 5. Save blockchain identity (DID)
-    await (0, userRepository_1.saveBlockchainIdentity)(user.id, did, keyPair.publicKey);
+    // 4. Save blockchain identity (DID)
+    await (0, userRepository_1.saveBlockchainIdentity)(user.id, did, publicKey);
     // 6. Generate JWT tokens
     const tokens = (0, jwt_1.generateTokenPair)({
         userId: user.id,
@@ -69,10 +72,9 @@ async function signupService(data, ipAddress, userAgent) {
     logger_1.default.info("New user signed up", { anonymousId: user.anonymous_id });
     return {
         user: (0, userRepository_1.toPublicUser)(user),
-        keyPair, // Private key handed to client exactly once
         token: tokens.token,
         refreshToken: tokens.refreshToken,
-        message: "Account created successfully. Save your private key — it cannot be recovered!",
+        message: "Account created successfully.",
     };
 }
 // ─── Login ────────────────────────────────────────────────────────────────────
@@ -128,6 +130,8 @@ async function loginService(data, ipAddress, userAgent) {
     const isNewUser = !user.last_seen;
     // Update last_seen and online status on every login
     await (0, userRepository_1.updateUserOnlineStatus)(user.id, true);
+    user.is_online = true;
+    user.last_seen = new Date();
     // Only mark signup complete for students and approved counsellors
     // counsellor_pending must go through admin approval first
     if (user.role === "student" || user.role === "counselor") {

@@ -8,6 +8,7 @@ export interface PostReactionResult {
 export interface RepostResult {
     reposted: boolean;
     reposts_count: number;
+    repost_id?: string;
 }
 export interface CommentLikeResult {
     liked: boolean;

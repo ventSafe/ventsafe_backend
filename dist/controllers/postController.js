@@ -54,6 +54,9 @@ exports.editCommentHandler = editCommentHandler;
 exports.deleteCommentHandler = deleteCommentHandler;
 exports.getPostLikersHandler = getPostLikersHandler;
 exports.getPostRepostersHandler = getPostRepostersHandler;
+exports.getFollowingHandler = getFollowingHandler;
+exports.getFollowerInsightsHandler = getFollowerInsightsHandler;
+exports.getFollowerListHandler = getFollowerListHandler;
 const types_1 = require("../types");
 const postService_1 = require("../services/postService");
 const logger_1 = __importDefault(require("../utils/logger"));
@@ -298,6 +301,64 @@ async function getPostRepostersHandler(req, res, next) {
         const user = requireUser(req);
         const reposters = await (0, postService_1.getPostReposters)(req.params.id, user.userId);
         sendSuccess(res, { reposters });
+    }
+    catch (err) {
+        next(err);
+    }
+}
+// ─── GET /api/counsellors/following ──────────────────────────────────────────
+// Returns counsellors the logged-in student follows, with tier badge & public key
+async function getFollowingHandler(req, res, next) {
+    try {
+        const user = requireUser(req);
+        const { query } = await Promise.resolve().then(() => __importStar(require("../config/database")));
+        const rows = await query(`SELECT u.id, u.anonymous_name, cv.tier, u.public_key,
+              (u.is_online AND u.last_seen >= NOW() - INTERVAL '5 minutes') AS is_online
+       FROM follows f
+       JOIN users u ON u.id = f.following_id
+       LEFT JOIN counsellor_verifications cv ON cv.user_id = u.id AND cv.status = 'approved'
+       WHERE f.follower_id = $1 AND u.role = 'counselor' AND u.is_active = TRUE
+       ORDER BY u.anonymous_name ASC`, [user.userId]);
+        sendSuccess(res, { counsellors: rows });
+    }
+    catch (err) {
+        next(err);
+    }
+}
+// ─── GET /api/counsellors/followers ──────────────────────────────────────────
+// Returns follower insights for the logged-in counsellor
+async function getFollowerInsightsHandler(req, res, next) {
+    try {
+        const user = requireUser(req);
+        const { query: dbQuery } = await Promise.resolve().then(() => __importStar(require("../config/database")));
+        const rows = await dbQuery(`SELECT
+         COUNT(*)::text AS total_followers,
+         SUM(CASE WHEN u.is_online AND u.last_seen >= NOW() - INTERVAL '5 minutes' THEN 1 ELSE 0 END)::text AS online_followers
+       FROM follows f
+       JOIN users u ON u.id = f.follower_id
+       WHERE f.following_id = $1`, [user.userId]);
+        sendSuccess(res, {
+            total_followers: parseInt(rows[0]?.total_followers ?? "0", 10),
+            online_followers: parseInt(rows[0]?.online_followers ?? "0", 10),
+        });
+    }
+    catch (err) {
+        next(err);
+    }
+}
+// ─── GET /api/counsellors/followers/list ─────────────────────────────────────
+// Returns the actual list of followers for the counsellor sidebar
+async function getFollowerListHandler(req, res, next) {
+    try {
+        const user = requireUser(req);
+        const { query: dbQuery } = await Promise.resolve().then(() => __importStar(require("../config/database")));
+        const rows = await dbQuery(`SELECT u.id, u.anonymous_name, u.public_key,
+              (u.is_online AND u.last_seen >= NOW() - INTERVAL '5 minutes') AS is_online
+       FROM follows f
+       JOIN users u ON u.id = f.follower_id
+       WHERE f.following_id = $1 AND u.is_active = TRUE
+       ORDER BY u.anonymous_name ASC`, [user.userId]);
+        sendSuccess(res, { followers: rows });
     }
     catch (err) {
         next(err);

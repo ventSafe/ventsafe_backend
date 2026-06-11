@@ -41,7 +41,10 @@ async function createResource(authorId, payload) {
 async function getResources(viewerUserId, filters) {
     const { category, search, page = 1, limit = 20 } = filters;
     const offset = (page - 1) * limit;
-    const conditions = ['r.is_published = TRUE'];
+    const conditions = [
+        'r.is_published = TRUE',
+        `(r.author_id = $1 OR r.author_id IN (SELECT following_id FROM follows WHERE follower_id = $1))`
+    ];
     const params = [viewerUserId];
     let paramIdx = 2;
     if (category) {

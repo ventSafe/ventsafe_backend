@@ -44,7 +44,6 @@ router.post("/logout/all", auth_1.authenticate, authController_1.logoutAll);
  * @access Private
  */
 router.get("/me", auth_1.authenticate, authController_1.getMe);
-router.post("/update-name", auth_1.authenticate, authController_1.updateAnonymousName);
 /**
  * @route  POST /api/auth/check-account
  * @desc   Check if a public key exists in the DB — returns { exists, role }
@@ -58,5 +57,6 @@ router.post("/check-account", authController_1.checkAccount);
  */
 router.post("/check-associated", auth_1.authenticate, authController_1.checkAssociatedAccount);
 router.put("/heartbeat", auth_1.authenticate, authController_1.heartbeat);
+router.put("/anonymous-name", auth_1.authenticate, authController_1.updateAnonymousName);
 exports.default = router;
 //# sourceMappingURL=auth.js.map

@@ -21,6 +21,7 @@ import {
   updateUserOnlineStatus,
   updateSignupStatus,
   findUserByPublicKeyFingerprint,
+  updateUser,
 } from '../services/userRepository';
 import { query } from '../config/database';
 import { AppError } from '../types';
@@ -469,6 +470,40 @@ export async function checkAssociatedAccount(req: Request, res: Response, next: 
     const result = await checkAssociatedAccountService(anonymousName, targetRole, currentUserId);
 
     return sendSuccess(res, result, 'Check complete.');
+  } catch (error) {
+    next(error);
+  }
+}
+
+// ─── PUT /auth/anonymous-name ──────────────────────────────────────────────────
+export async function updateAnonymousName(req: Request, res: Response, next: NextFunction) {
+  try {
+    if (!req.user?.userId) {
+      throw new AppError('Not authenticated.', 401, 'UNAUTHENTICATED');
+    }
+
+    const { anonymousName } = req.body;
+    if (!anonymousName || typeof anonymousName !== 'string' || anonymousName.trim().length < 2 || anonymousName.trim().length > 30) {
+      throw new AppError('Anonymous name must be between 2 and 30 characters.', 400, 'INVALID_NAME');
+    }
+
+    const trimmedName = anonymousName.trim();
+
+    // Check if the name is already taken by another active user
+    const existingResult = await query<{ id: string }>(
+      'SELECT id FROM users WHERE anonymous_name = $1 AND id != $2 AND is_active = TRUE',
+      [trimmedName, req.user.userId]
+    );
+    if (existingResult.length > 0) {
+      throw new AppError('This anonymous name is already taken.', 400, 'NAME_TAKEN');
+    }
+
+    const updatedUser = await updateUser(req.user.userId, { anonymous_name: trimmedName });
+    if (!updatedUser) {
+      throw new AppError('Failed to update anonymous name.', 500, 'UPDATE_FAILED');
+    }
+
+    return sendSuccess(res, { user: updatedUser }, 'Anonymous name updated successfully.');
   } catch (error) {
     next(error);
   }

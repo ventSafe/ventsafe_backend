@@ -10,6 +10,8 @@ const redis_1 = require("./config/redis");
 const migrate_1 = require("./config/migrate");
 const emailService_1 = require("./services/emailService");
 const adminService_1 = require("./services/adminService");
+const sockets_1 = require("./sockets");
+const firebase_1 = require("./services/firebase");
 const logger_1 = __importDefault(require("./utils/logger"));
 const PORT = parseInt(process.env.PORT || "5000", 10);
 async function bootstrap() {
@@ -49,6 +51,8 @@ async function bootstrap() {
     }
     // 5. Verify email service
     await (0, emailService_1.verifyEmailConnection)();
+    // Initialize Firebase Admin for Push Notifications
+    (0, firebase_1.initFirebase)();
     // 6. Start HTTP server
     const server = app_1.default.listen(PORT, () => {
         logger_1.default.info(`✅ VentSafe API running on port ${PORT}`);
@@ -58,6 +62,8 @@ async function bootstrap() {
         logger_1.default.info(`   Counsellor:   http://localhost:${PORT}/api/counsellor`);
         logger_1.default.info(`   Admin:        http://localhost:${PORT}/api/admin`);
     });
+    // 7. Init WebSockets
+    (0, sockets_1.initSockets)(server);
     // ─── Graceful Shutdown ────────────────────────────────────────────────────
     const shutdown = async (signal) => {
         logger_1.default.info(`${signal} received — shutting down gracefully`);

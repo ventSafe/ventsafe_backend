@@ -12,6 +12,7 @@ import {
   checkAccount,
   heartbeat,
   checkAssociatedAccount,
+  updateAnonymousName,
 } from "../controllers/authController";
 import { authenticate } from "../middleware/auth";
 import { authRateLimiter, keyGenRateLimiter } from "../middleware/rateLimit";
@@ -78,5 +79,6 @@ router.post("/check-account", checkAccount);
 router.post("/check-associated", authenticate, checkAssociatedAccount);
 
 router.put("/heartbeat", authenticate, heartbeat);
+router.put("/anonymous-name", authenticate, updateAnonymousName);
 
 export default router;

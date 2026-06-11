@@ -406,7 +406,7 @@ export async function toggleRepost(
   return {
     reposted: !existingRepost,
     reposts_count: updated?.reposts_count ?? 0,
-    repost_id: newRepostId,
+    repost_id: existingRepost ? existingRepost.id : newRepostId,
   };
 }
 

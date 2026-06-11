@@ -1,5 +1,4 @@
 "use strict";
-// ─── Auth & User Types ────────────────────────────────────────────────────────
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.AppError = void 0;
 // ─── Error Types ─────────────────────────────────────────────────────────────

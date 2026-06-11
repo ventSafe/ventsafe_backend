@@ -17,4 +17,7 @@ export declare function editCommentHandler(req: Request, res: Response, next: Ne
 export declare function deleteCommentHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
 export declare function getPostLikersHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
 export declare function getPostRepostersHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
+export declare function getFollowingHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
+export declare function getFollowerInsightsHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
+export declare function getFollowerListHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
 //# sourceMappingURL=postController.d.ts.map

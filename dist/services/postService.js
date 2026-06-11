@@ -73,6 +73,7 @@ async function createPost(userId, payload) {
         "health_concerns",
         "career_anxiety",
         "loneliness",
+        "counsellor_tip",
     ];
     if (!validCategories.includes(category)) {
         throw new types_1.AppError("Invalid category.", 400, "INVALID_CATEGORY");
@@ -130,11 +131,11 @@ async function getFeed(viewerUserId, viewerRole, params) {
        p.reposts_count,
        p.is_flagged,
        p.created_at,
-       -- Author of the feed item
-       p.user_id            AS author_id,
-       u.anonymous_name     AS author_name,
-       u.role               AS author_role,
-       cv.tier              AS author_tier,
+       -- Original Author of the content
+       COALESCE(origin.user_id, p.user_id) AS author_id,
+       COALESCE(ou.anonymous_name, u.anonymous_name) AS author_name,
+       COALESCE(ou.role, u.role) AS author_role,
+       COALESCE(ocv.tier, cv.tier) AS author_tier,
        -- Viewer specific state (targets the specific feed item ID)
        EXISTS (
          SELECT 1 FROM post_likes pl
@@ -146,7 +147,7 @@ async function getFeed(viewerUserId, viewerRole, params) {
        )                    AS viewer_has_disliked,
        EXISTS (
          SELECT 1 FROM posts pr
-         WHERE pr.reposted_from_id = p.id AND pr.user_id = $1
+         WHERE pr.reposted_from_id = COALESCE(p.reposted_from_id, p.id) AND pr.user_id = $1
        )                    AS viewer_has_reposted,
        -- Repost Context: if p.reposted_from_id is set, it's a repost.
        -- In this new model, p is the "Repost" entry, and its author is the reposter.
@@ -163,6 +164,8 @@ async function getFeed(viewerUserId, viewerRole, params) {
      LEFT JOIN users ou ON ou.id = origin.user_id
      LEFT JOIN counsellor_verifications cv
        ON cv.user_id = u.id AND cv.status = 'approved'
+     LEFT JOIN counsellor_verifications ocv
+       ON ocv.user_id = ou.id AND ocv.status = 'approved'
      WHERE ${privacyFilter} ${categoryFilter} ${authorPostsFilter}
      ORDER BY p.created_at DESC
      LIMIT $2 OFFSET $3`, [viewerUserId, limit, offset]);
@@ -275,6 +278,7 @@ async function toggleRepost(postId, userId) {
         throw new types_1.AppError("Post not found.", 404, "POST_NOT_FOUND");
     // Check if this user already reposted THIS specific post
     const existingRepost = await (0, database_1.queryOne)(`SELECT id FROM posts WHERE reposted_from_id = $1 AND user_id = $2`, [postId, userId]);
+    let newRepostId;
     if (existingRepost) {
         // Undo repost
         await (0, database_1.query)(`DELETE FROM posts WHERE id = $1`, [existingRepost.id]);
@@ -282,20 +286,22 @@ async function toggleRepost(postId, userId) {
     }
     else {
         // Create independent repost
-        await (0, database_1.query)(`INSERT INTO posts (user_id, content, category, privacy, intensity_level, reposted_from_id)
-       VALUES ($1, '', $2, $3, $4, $5)`, [
+        const insertRes = await (0, database_1.query)(`INSERT INTO posts (user_id, content, category, privacy, intensity_level, reposted_from_id)
+       VALUES ($1, '', $2, $3, $4, $5) RETURNING id`, [
             userId,
             originalPost.category,
             originalPost.privacy,
             originalPost.intensity_level,
             originalPost.id,
         ]);
+        newRepostId = insertRes[0].id;
         // Trigger handles posts.reposts_count on originalPost
     }
     const updated = await (0, database_1.queryOne)(`SELECT reposts_count FROM posts WHERE id = $1`, [postId]);
     return {
         reposted: !existingRepost,
         reposts_count: updated?.reposts_count ?? 0,
+        repost_id: existingRepost ? existingRepost.id : newRepostId,
     };
 }
 // ─── Report Post ──────────────────────────────────────────────────────────────

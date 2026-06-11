@@ -27,11 +27,12 @@ const logger = winston_1.default.createLogger({
         }),
     ],
 });
-// Pretty print in development
-if (isDev) {
-    logger.add(new winston_1.default.transports.Console({
-        format: combine(colorize(), simple()),
-    }));
-}
+// Always log to stdout (required for Render/cloud platforms to capture logs)
+// Use pretty colorized format in dev, plain JSON in production
+logger.add(new winston_1.default.transports.Console({
+    format: isDev
+        ? combine(colorize(), simple())
+        : combine(timestamp({ format: "YYYY-MM-DD HH:mm:ss" }), errors({ stack: true }), json()),
+}));
 exports.default = logger;
 //# sourceMappingURL=logger.js.map

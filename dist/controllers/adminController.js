@@ -58,12 +58,16 @@ async function adminLogin(req, res, next) {
             isSuperAdmin: admin.is_super_admin,
         }, process.env.JWT_SECRET || "ventsafe-secret", { expiresIn: "8h" });
         // Set token as httpOnly cookie — never exposed to JavaScript
+        // When frontend & backend are on different domains (e.g. Vercel + Render),
+        // we MUST use sameSite: "none" + secure: true for the cookie to be sent cross-origin.
+        // path: "/" so the browser sends it on all requests to this backend.
+        const isProduction = process.env.NODE_ENV === "production";
         res.cookie("admin-token", token, {
-            httpOnly: true, // XSS proof — JS cannot read this
-            secure: process.env.NODE_ENV === "production", // HTTPS only in production
-            sameSite: "lax", // CSRF protection
-            maxAge: 8 * 60 * 60 * 1000, // 8 hours in milliseconds
-            path: "/api/admin", // Only sent to admin API routes
+            httpOnly: true,
+            secure: true, // Must be true for sameSite: "none"
+            sameSite: isProduction ? "none" : "lax", // "none" for cross-origin in prod
+            maxAge: 8 * 60 * 60 * 1000,
+            path: "/",
         });
         logger_1.default.info("Admin logged in", {
             username: admin.username,
@@ -267,11 +271,12 @@ async function activateUserHandler(req, res, next) {
 // ─── POST /api/admin/logout ───────────────────────────────────────────────────
 async function adminLogout(req, res, next) {
     try {
+        const isProduction = process.env.NODE_ENV === "production";
         res.clearCookie("admin-token", {
             httpOnly: true,
-            secure: process.env.NODE_ENV === "production",
-            sameSite: "lax",
-            path: "/api/admin",
+            secure: true,
+            sameSite: isProduction ? "none" : "lax",
+            path: "/",
         });
         logger_1.default.info("Admin logged out", { adminId: getAdmin(req)?.adminId });
         return sendSuccess(res, null, "Logged out successfully.");

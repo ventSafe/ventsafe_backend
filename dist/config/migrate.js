@@ -130,8 +130,6 @@ const migrations = [
     updated_at               TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
     // ─── Additive column migrations (safe on existing DB) ────────────
-    `ALTER TABLE comments
-     ADD COLUMN IF NOT EXISTS parent_id UUID REFERENCES comments(id) ON DELETE CASCADE`,
     `ALTER TABLE users
      ADD COLUMN IF NOT EXISTS signup_status VARCHAR(20)
        NOT NULL DEFAULT 'keys_generated'
@@ -290,6 +288,9 @@ const migrations = [
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
+    // Safe on existing DB — parent_id may have been added before the table was created in old migrations
+    `ALTER TABLE comments
+     ADD COLUMN IF NOT EXISTS parent_id UUID REFERENCES comments(id) ON DELETE CASCADE`,
     `CREATE INDEX IF NOT EXISTS idx_comments_post_id   ON comments(post_id)`,
     `CREATE INDEX IF NOT EXISTS idx_comments_author_id ON comments(author_id)`,
     // ─── Comment likes table ──────────────────────────────────────────────────
