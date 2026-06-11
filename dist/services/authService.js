@@ -35,8 +35,8 @@ async function signupService(data, ipAddress, userAgent) {
     const fingerprint = (0, keys_1.computePublicKeyFingerprint)(publicKey);
     const did = (0, keys_1.createDID)(publicKey);
     const isCounsellor = data.role && (data.role.startsWith('counselor') || data.role.startsWith('counsellor'));
-    const prefix = isCounsellor ? 'Counsellor' : 'Student';
-    const anonymousName = `${prefix}_${fingerprint.replace(/:/g, '').substring(0, 8)}`;
+    const prefix = isCounsellor ? 'counselor' : 'student';
+    const anonymousName = `${prefix}_${fingerprint.replace(/:/g, '').substring(0, 8).toLowerCase()}`;
     // 3. Check for existing user (edge case: fingerprint collision)
     const existing = await (0, userRepository_1.findUserByPublicKeyFingerprint)(fingerprint);
     if (existing) {
