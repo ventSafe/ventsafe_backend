@@ -35,29 +35,85 @@ export function getRedisClient(): RedisClientType {
   return redisClient;
 }
 
-// ─── Redis Helper Methods ─────────────────────────────────────────────────────
+// ─── Availability Check ───────────────────────────────────────────────────────
+// node-redis exposes isReady on the client once connected; this stays false
+// if init failed at boot, or after reconnection attempts are exhausted.
+
+function isRedisAvailable(): boolean {
+  return !!redisClient && redisClient.isReady;
+}
+
+// ─── Redis Helper Methods (fail-open) ─────────────────────────────────────────
+// Every method below swallows Redis errors instead of throwing, so a Redis
+// outage degrades caching/rate-limiting/blacklisting instead of 500ing every
+// route that happens to touch Redis. Each catch logs a warning so outages are
+// still visible in your logs — they just stop being fatal.
 
 export const redis = {
   async set(key: string, value: string, ttlSeconds?: number): Promise<void> {
-    const client = getRedisClient();
-    if (ttlSeconds) {
-      await client.setEx(key, ttlSeconds, value);
-    } else {
-      await client.set(key, value);
+    if (!isRedisAvailable()) {
+      logger.warn("Redis unavailable — skipping set()", { key });
+      return;
+    }
+    try {
+      if (ttlSeconds) {
+        await redisClient.setEx(key, ttlSeconds, value);
+      } else {
+        await redisClient.set(key, value);
+      }
+    } catch (error) {
+      logger.warn("Redis set() failed — continuing without cache", {
+        key,
+        error: (error as Error).message,
+      });
     }
   },
 
   async get(key: string): Promise<string | null> {
-    return getRedisClient().get(key);
+    if (!isRedisAvailable()) {
+      logger.warn("Redis unavailable — skipping get()", { key });
+      return null;
+    }
+    try {
+      return await redisClient.get(key);
+    } catch (error) {
+      logger.warn("Redis get() failed — continuing without cache", {
+        key,
+        error: (error as Error).message,
+      });
+      return null;
+    }
   },
 
   async del(key: string): Promise<void> {
-    await getRedisClient().del(key);
+    if (!isRedisAvailable()) return;
+    try {
+      await redisClient.del(key);
+    } catch (error) {
+      logger.warn("Redis del() failed", {
+        key,
+        error: (error as Error).message,
+      });
+    }
   },
 
   async exists(key: string): Promise<boolean> {
-    const result = await getRedisClient().exists(key);
-    return result === 1;
+    if (!isRedisAvailable()) {
+      logger.warn("Redis unavailable — treating key as not-blacklisted", {
+        key,
+      });
+      return false;
+    }
+    try {
+      const result = await redisClient.exists(key);
+      return result === 1;
+    } catch (error) {
+      logger.warn("Redis exists() failed — failing open", {
+        key,
+        error: (error as Error).message,
+      });
+      return false;
+    }
   },
 
   async setJSON<T>(key: string, value: T, ttlSeconds?: number): Promise<void> {
@@ -75,11 +131,28 @@ export const redis = {
   },
 
   async incr(key: string): Promise<number> {
-    return getRedisClient().incr(key);
+    if (!isRedisAvailable()) return 0;
+    try {
+      return await redisClient.incr(key);
+    } catch (error) {
+      logger.warn("Redis incr() failed", {
+        key,
+        error: (error as Error).message,
+      });
+      return 0;
+    }
   },
 
   async expire(key: string, ttlSeconds: number): Promise<void> {
-    await getRedisClient().expire(key, ttlSeconds);
+    if (!isRedisAvailable()) return;
+    try {
+      await redisClient.expire(key, ttlSeconds);
+    } catch (error) {
+      logger.warn("Redis expire() failed", {
+        key,
+        error: (error as Error).message,
+      });
+    }
   },
 };
 
