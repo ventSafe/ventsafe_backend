@@ -1,4 +1,4 @@
-import { getRedisClient } from "../config/redis";
+import { getRedisClient, isRedisAvailable } from "../config/redis";
 import pool from "../config/database";
 import logger from "../utils/logger";
 
@@ -7,12 +7,14 @@ import logger from "../utils/logger";
  */
 export async function markUserOnline(userId: string, socketId: string) {
   try {
-    const redis = getRedisClient();
-    // Use a Set to handle multiple tabs/devices per user
-    await redis.sAdd(`user:sockets:${userId}`, socketId);
-    
-    // Set an expiration so it cleans up if server crashes (e.g., 24h)
-    await redis.expire(`user:sockets:${userId}`, 86400);
+    if (isRedisAvailable()) {
+      const redis = getRedisClient();
+      // Use a Set to handle multiple tabs/devices per user
+      await redis.sAdd(`user:sockets:${userId}`, socketId);
+
+      // Set an expiration so it cleans up if server crashes (e.g., 24h)
+      await redis.expire(`user:sockets:${userId}`, 86400);
+    }
 
     // Update DB
     await pool.query(
@@ -29,12 +31,15 @@ export async function markUserOnline(userId: string, socketId: string) {
  */
 export async function markUserOffline(userId: string, socketId: string) {
   try {
-    const redis = getRedisClient();
-    await redis.sRem(`user:sockets:${userId}`, socketId);
-    
-    // Check if user has any other active connections
-    const activeSockets = await redis.sCard(`user:sockets:${userId}`);
-    
+    let activeSockets = 0;
+    if (isRedisAvailable()) {
+      const redis = getRedisClient();
+      await redis.sRem(`user:sockets:${userId}`, socketId);
+
+      // Check if user has any other active connections
+      activeSockets = await redis.sCard(`user:sockets:${userId}`);
+    }
+
     if (activeSockets === 0) {
       await pool.query(
         `UPDATE users SET is_online = false, last_seen = NOW() WHERE id = $1`,
@@ -51,6 +56,13 @@ export async function markUserOffline(userId: string, socketId: string) {
  */
 export async function isUserOnline(userId: string): Promise<boolean> {
   try {
+    if (!isRedisAvailable()) {
+      const result = await pool.query(
+        `SELECT is_online FROM users WHERE id = $1`,
+        [userId]
+      );
+      return Boolean(result.rows[0]?.is_online);
+    }
     const redis = getRedisClient();
     const activeSockets = await redis.sCard(`user:sockets:${userId}`);
     return activeSockets > 0;

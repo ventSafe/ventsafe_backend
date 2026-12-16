@@ -39,7 +39,7 @@ export function getRedisClient(): RedisClientType {
 // node-redis exposes isReady on the client once connected; this stays false
 // if init failed at boot, or after reconnection attempts are exhausted.
 
-function isRedisAvailable(): boolean {
+export function isRedisAvailable(): boolean {
   return !!redisClient && redisClient.isReady;
 }
 

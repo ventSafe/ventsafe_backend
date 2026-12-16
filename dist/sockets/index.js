@@ -13,20 +13,48 @@ const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const logger_1 = __importDefault(require("../utils/logger"));
 const presence_1 = require("./presence");
 function initSockets(server) {
+    const allowedOrigins = (process.env.FRONTEND_URL || "http://localhost:3000")
+        .split(",")
+        .map((o) => o.trim())
+        .filter(Boolean);
     exports.io = new socket_io_1.Server(server, {
         cors: {
-            origin: process.env.FRONTEND_URL || "http://localhost:3000",
+            origin: (origin, callback) => {
+                if (!origin)
+                    return callback(null, true);
+                if (allowedOrigins.some((allowed) => origin === allowed ||
+                    origin.endsWith(allowed.replace(/^https?:\/\//, ".")))) {
+                    return callback(null, true);
+                }
+                if (process.env.NODE_ENV !== "production")
+                    return callback(null, true);
+                callback(new Error(`CORS: Socket origin ${origin} not allowed`));
+            },
             credentials: true,
         },
     });
     try {
-        const pubClient = (0, redis_1.getRedisClient)();
-        const subClient = pubClient.duplicate();
-        // Assuming connect is async but already connected locally? duplicate() needs to connect in v4
-        subClient.connect().then(() => {
-            exports.io.adapter((0, redis_adapter_1.createAdapter)(pubClient, subClient));
-            logger_1.default.info("📡 Socket.IO Redis Adapter initialized");
-        });
+        if ((0, redis_1.isRedisAvailable)()) {
+            const pubClient = (0, redis_1.getRedisClient)();
+            const subClient = pubClient.duplicate();
+            subClient.on("error", (err) => {
+                logger_1.default.warn("⚠️ Socket.IO Redis subClient error", { error: err.message });
+            });
+            subClient
+                .connect()
+                .then(() => {
+                exports.io.adapter((0, redis_adapter_1.createAdapter)(pubClient, subClient));
+                logger_1.default.info("📡 Socket.IO Redis Adapter initialized");
+            })
+                .catch((error) => {
+                logger_1.default.warn("⚠️ Could not connect Redis Adapter for Socket.IO", {
+                    error: error.message,
+                });
+            });
+        }
+        else {
+            logger_1.default.warn("⚠️ Redis not ready — Socket.IO running without Redis Adapter");
+        }
     }
     catch (error) {
         logger_1.default.warn("⚠️ Could not init Redis Adapter for Socket.IO", { error });

@@ -1,6 +1,7 @@
 import { RedisClientType } from "redis";
 export declare function initRedis(): Promise<RedisClientType>;
 export declare function getRedisClient(): RedisClientType;
+export declare function isRedisAvailable(): boolean;
 export declare const redis: {
     set(key: string, value: string, ttlSeconds?: number): Promise<void>;
     get(key: string): Promise<string | null>;

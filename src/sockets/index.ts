@@ -10,9 +10,27 @@ import { markUserOnline, markUserOffline } from "./presence";
 export let io: SocketIOServer;
 
 export function initSockets(server: HttpServer): void {
+  const allowedOrigins = (process.env.FRONTEND_URL || "http://localhost:3000")
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean);
+
   io = new SocketIOServer(server, {
     cors: {
-      origin: process.env.FRONTEND_URL || "http://localhost:3000",
+      origin: (origin, callback) => {
+        if (!origin) return callback(null, true);
+        if (
+          allowedOrigins.some(
+            (allowed) =>
+              origin === allowed ||
+              origin.endsWith(allowed.replace(/^https?:\/\//, "."))
+          )
+        ) {
+          return callback(null, true);
+        }
+        if (process.env.NODE_ENV !== "production") return callback(null, true);
+        callback(new Error(`CORS: Socket origin ${origin} not allowed`));
+      },
       credentials: true,
     },
   });
@@ -23,10 +41,10 @@ export function initSockets(server: HttpServer): void {
     // Assuming connect is async but already connected locally? duplicate() needs to connect in v4
     subClient.connect().then(() => {
       io.adapter(createAdapter(pubClient, subClient));
-      logger.info("📡 Socket.IO Redis Adapter initialized");
+      logger.info("Socket.IO Redis Adapter initialized");
     });
   } catch (error) {
-    logger.warn("⚠️ Could not init Redis Adapter for Socket.IO", { error });
+    logger.warn("Could not init Redis Adapter for Socket.IO", { error });
   }
 
   // Auth Middleware
@@ -64,7 +82,7 @@ export function initSockets(server: HttpServer): void {
 
   io.on("connection", async (socket) => {
     const userId = socket.data.user.userId;
-    logger.debug(`🔌 Socket connected: ${userId} (${socket.id})`);
+    logger.debug(`Socket connected: ${userId} (${socket.id})`);
 
     // Mark online in DB and Redis
     await markUserOnline(userId, socket.id);
@@ -121,10 +139,10 @@ export function initSockets(server: HttpServer): void {
     });
 
     socket.on("disconnect", async () => {
-      logger.debug(`🔌 Socket disconnected: ${userId} (${socket.id})`);
+      logger.debug(`Socket disconnected: ${userId} (${socket.id})`);
       await markUserOffline(userId, socket.id);
     });
   });
 
-  logger.info("📡 Socket.IO server initialized");
+  logger.info("Socket.IO server initialized");
 }
