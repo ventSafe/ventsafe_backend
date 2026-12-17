@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import pool from "../config/database";
 import logger from "../utils/logger";
 import { AuthenticatedRequest as AuthRequest } from "../types/index";
+import { io } from "../sockets";
 
 /**
  * Initialize a chat session between a student and a counsellor
@@ -163,6 +164,250 @@ export const registerDeviceToken = async (req: AuthRequest, res: Response): Prom
     res.json({ success: true });
   } catch (error) {
     logger.error("Failed to register device token", { error });
+    res.status(500).json({ error: "Internal server error" });
+  }
+};
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Validates that the caller is the counsellor assigned to :sessionId and returns the studentId.
+ * Sends the appropriate 4xx error response and returns null if validation fails.
+ */
+async function resolveCounselorSessionStudent(
+  req: AuthRequest,
+  res: Response
+): Promise<{ counsellorId: string; studentId: string } | null> {
+  const { userId, role } = req.user!;
+  const { sessionId } = req.params;
+
+  if (role !== "counselor") {
+    res.status(403).json({ error: "Only counsellors can access clinical notes" });
+    return null;
+  }
+
+  if (!UUID_REGEX.test(sessionId)) {
+    res.status(400).json({ error: "Invalid sessionId" });
+    return null;
+  }
+
+  const sessionRes = await pool.query(
+    `SELECT student_id, counsellor_id FROM chat_sessions WHERE id = $1`,
+    [sessionId]
+  );
+
+  if (sessionRes.rows.length === 0) {
+    res.status(404).json({ error: "Chat session not found" });
+    return null;
+  }
+
+  const session = sessionRes.rows[0];
+  if (session.counsellor_id !== userId) {
+    res.status(403).json({ error: "Not authorized to access notes for this session" });
+    return null;
+  }
+
+  return { counsellorId: userId, studentId: session.student_id };
+}
+
+/**
+ * Fetch the encrypted clinical note for a student in a counsellor's session
+ */
+export const getCounselorNote = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const resolved = await resolveCounselorSessionStudent(req, res);
+    if (!resolved) return;
+
+    const noteRes = await pool.query(
+      `SELECT id, encrypted_note, created_at, updated_at
+       FROM counsellor_notes
+       WHERE counsellor_id = $1 AND student_id = $2`,
+      [resolved.counsellorId, resolved.studentId]
+    );
+
+    res.json({ note: noteRes.rows[0] || null });
+  } catch (error) {
+    logger.error("Failed to fetch counsellor note", { error });
+    res.status(500).json({ error: "Internal server error" });
+  }
+};
+
+/**
+ * Upsert an encrypted clinical note for a student in a counsellor's session
+ */
+export const saveCounselorNote = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const { encryptedNote } = req.body;
+    if (typeof encryptedNote !== "string" || !encryptedNote.trim()) {
+      res.status(400).json({ error: "encryptedNote is required" });
+      return;
+    }
+
+    const resolved = await resolveCounselorSessionStudent(req, res);
+    if (!resolved) return;
+
+    const upsertRes = await pool.query(
+      `INSERT INTO counsellor_notes (counsellor_id, student_id, encrypted_note)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (counsellor_id, student_id)
+       DO UPDATE SET encrypted_note = EXCLUDED.encrypted_note, updated_at = NOW()
+       RETURNING id, encrypted_note, created_at, updated_at`,
+      [resolved.counsellorId, resolved.studentId, encryptedNote]
+    );
+
+    res.json({ note: upsertRes.rows[0] });
+  } catch (error) {
+    logger.error("Failed to save counsellor note", { error });
+    res.status(500).json({ error: "Internal server error" });
+  }
+};
+
+/**
+ * List all saved encrypted clinical notes for the logged-in counsellor
+ */
+export const listCounselorNotes = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const { userId, role } = req.user!;
+
+    if (role !== "counselor") {
+      res.status(403).json({ error: "Only counsellors can access clinical notes" });
+      return;
+    }
+
+    const notesRes = await pool.query(
+      `SELECT cn.id,
+              cn.student_id,
+              cn.encrypted_note,
+              cn.created_at,
+              cn.updated_at,
+              u.anonymous_name AS student_name,
+              u.is_online AS student_online,
+              cs.id AS session_id,
+              cs.status AS session_status
+       FROM counsellor_notes cn
+       JOIN users u ON u.id = cn.student_id
+       LEFT JOIN chat_sessions cs
+         ON cs.counsellor_id = cn.counsellor_id AND cs.student_id = cn.student_id
+       WHERE cn.counsellor_id = $1
+       ORDER BY cn.updated_at DESC`,
+      [userId]
+    );
+
+    res.json({ notes: notesRes.rows });
+  } catch (error) {
+    logger.error("Failed to list counsellor notes", { error });
+    res.status(500).json({ error: "Internal server error" });
+  }
+};
+
+/**
+ * Update a chat session status (active <-> archived)
+ */
+export const updateSessionStatus = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const { userId } = req.user!;
+    const { sessionId } = req.params;
+    const { status } = req.body;
+
+    if (!UUID_REGEX.test(sessionId)) {
+      res.status(400).json({ error: "Invalid sessionId" });
+      return;
+    }
+
+    if (status !== "active" && status !== "archived") {
+      res.status(400).json({ error: "status must be 'active' or 'archived'" });
+      return;
+    }
+
+    const sessionRes = await pool.query(
+      `SELECT id, student_id, counsellor_id, status FROM chat_sessions WHERE id = $1`,
+      [sessionId]
+    );
+
+    if (sessionRes.rows.length === 0) {
+      res.status(404).json({ error: "Chat session not found" });
+      return;
+    }
+
+    const existing = sessionRes.rows[0];
+    if (existing.counsellor_id !== userId && existing.student_id !== userId) {
+      res.status(403).json({ error: "Not authorized to update this session" });
+      return;
+    }
+
+    const updatedRes = await pool.query(
+      `UPDATE chat_sessions SET status = $1, updated_at = NOW() WHERE id = $2 RETURNING id, status, updated_at`,
+      [status, sessionId]
+    );
+
+    const otherUserId = existing.counsellor_id === userId ? existing.student_id : existing.counsellor_id;
+    if (io) {
+      io.to(`user:${otherUserId}`).emit("session_status_updated", {
+        session_id: sessionId,
+        status,
+      });
+    }
+
+    res.json({ session: updatedRes.rows[0] });
+  } catch (error) {
+    logger.error("Failed to update session status", { error });
+    res.status(500).json({ error: "Internal server error" });
+  }
+};
+
+/**
+ * Mark all unread incoming messages in a session as read and notify the sender
+ */
+export const markSessionMessagesRead = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const { userId } = req.user!;
+    const { sessionId } = req.params;
+
+    if (!UUID_REGEX.test(sessionId)) {
+      res.status(400).json({ error: "Invalid sessionId" });
+      return;
+    }
+
+    const sessionRes = await pool.query(
+      `SELECT student_id, counsellor_id FROM chat_sessions WHERE id = $1`,
+      [sessionId]
+    );
+
+    if (sessionRes.rows.length === 0) {
+      res.status(404).json({ error: "Chat session not found" });
+      return;
+    }
+
+    const session = sessionRes.rows[0];
+    if (session.student_id !== userId && session.counsellor_id !== userId) {
+      res.status(403).json({ error: "Not authorized for this session" });
+      return;
+    }
+
+    const readAt = new Date().toISOString();
+    const updateRes = await pool.query(
+      `UPDATE chat_messages
+       SET read_at = COALESCE(read_at, $1::timestamptz),
+           delivered_at = COALESCE(delivered_at, $1::timestamptz)
+       WHERE session_id = $2
+         AND sender_id != $3
+         AND read_at IS NULL
+       RETURNING id`,
+      [readAt, sessionId, userId]
+    );
+
+    const otherUserId = session.student_id === userId ? session.counsellor_id : session.student_id;
+    if (updateRes.rows.length > 0 && io) {
+      io.to(`user:${otherUserId}`).emit("messages_read", {
+        session_id: sessionId,
+        readerId: userId,
+        read_at: readAt,
+      });
+    }
+
+    res.json({ updatedCount: updateRes.rows.length, read_at: readAt });
+  } catch (error) {
+    logger.error("Failed to mark messages read", { error });
     res.status(500).json({ error: "Internal server error" });
   }
 };

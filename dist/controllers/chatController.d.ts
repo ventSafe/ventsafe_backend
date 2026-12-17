@@ -21,4 +21,24 @@ export declare const getActiveSessions: (req: AuthRequest, res: Response) => Pro
  * Register FCM device token
  */
 export declare const registerDeviceToken: (req: AuthRequest, res: Response) => Promise<void>;
+/**
+ * Fetch the encrypted clinical note for a student in a counsellor's session
+ */
+export declare const getCounselorNote: (req: AuthRequest, res: Response) => Promise<void>;
+/**
+ * Upsert an encrypted clinical note for a student in a counsellor's session
+ */
+export declare const saveCounselorNote: (req: AuthRequest, res: Response) => Promise<void>;
+/**
+ * List all saved encrypted clinical notes for the logged-in counsellor
+ */
+export declare const listCounselorNotes: (req: AuthRequest, res: Response) => Promise<void>;
+/**
+ * Update a chat session status (active <-> archived)
+ */
+export declare const updateSessionStatus: (req: AuthRequest, res: Response) => Promise<void>;
+/**
+ * Mark all unread incoming messages in a session as read and notify the sender
+ */
+export declare const markSessionMessagesRead: (req: AuthRequest, res: Response) => Promise<void>;
 //# sourceMappingURL=chatController.d.ts.map

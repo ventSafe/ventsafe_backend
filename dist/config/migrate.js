@@ -569,6 +569,7 @@ const migrations = [
   )`,
     `CREATE INDEX IF NOT EXISTS idx_chat_messages_session_id ON chat_messages(session_id)`,
     `CREATE INDEX IF NOT EXISTS idx_chat_messages_created_at ON chat_messages(created_at)`,
+    `ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS delivered_at TIMESTAMPTZ`,
     // Chat Reports
     `CREATE TABLE IF NOT EXISTS chat_reports (
     id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

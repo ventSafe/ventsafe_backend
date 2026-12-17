@@ -5,7 +5,12 @@ import {
   getChatHistory, 
   saveMessage, 
   getActiveSessions, 
-  registerDeviceToken 
+  registerDeviceToken,
+  getCounselorNote,
+  saveCounselorNote,
+  listCounselorNotes,
+  updateSessionStatus,
+  markSessionMessagesRead
 } from "../controllers/chatController";
 
 const router = Router();
@@ -16,10 +21,17 @@ router.use(authenticate);
 // Session endpoints
 router.post("/sessions", initializeSession);
 router.get("/sessions", getActiveSessions);
+router.patch("/sessions/:sessionId/status", updateSessionStatus);
 
 // Message endpoints
 router.get("/sessions/:sessionId/messages", getChatHistory);
 router.post("/sessions/:sessionId/messages", saveMessage);
+router.post("/sessions/:sessionId/read", markSessionMessagesRead);
+
+// Counsellor private notes endpoints
+router.get("/notes", listCounselorNotes);
+router.get("/sessions/:sessionId/notes", getCounselorNote);
+router.post("/sessions/:sessionId/notes", saveCounselorNote);
 
 // FCM token endpoint
 router.post("/device-token", registerDeviceToken);

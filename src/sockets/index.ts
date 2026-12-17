@@ -103,6 +103,33 @@ export function initSockets(server: HttpServer): void {
     // Join a personal room to receive direct messages easily
     socket.join(`user:${userId}`);
 
+    // Mark any queued offline messages for this user as delivered now that they connected
+    try {
+      const deliveredRes = await pool.query(
+        `UPDATE chat_messages cm
+         SET delivered_at = NOW()
+         FROM chat_sessions cs
+         WHERE cm.session_id = cs.id
+           AND (cs.student_id = $1 OR cs.counsellor_id = $1)
+           AND cm.sender_id != $1
+           AND cm.delivered_at IS NULL
+         RETURNING cm.session_id, cm.sender_id`,
+        [userId]
+      );
+      const notifiedPairs = new Set<string>();
+      for (const row of deliveredRes.rows) {
+        const key = `${row.sender_id}:${row.session_id}`;
+        if (!notifiedPairs.has(key)) {
+          notifiedPairs.add(key);
+          io.to(`user:${row.sender_id}`).emit("messages_delivered", {
+            session_id: row.session_id,
+          });
+        }
+      }
+    } catch (err) {
+      logger.warn("Failed to mark pending messages delivered on connect", { err, userId });
+    }
+
     // Chat Message Events
     socket.on("send_message", async (data, callback) => {
       try {
@@ -113,28 +140,46 @@ export function initSockets(server: HttpServer): void {
           throw new Error("Missing message payload fields");
         }
 
+        // Check if recipient actually has an active socket connection
+        const recipientSockets = await io.in(`user:${receiverId}`).fetchSockets();
+        const isRecipientOnline = recipientSockets.length > 0;
+        const deliveredAt = isRecipientOnline ? new Date() : null;
+
         // 1. Insert into DB
         const insertRes = await pool.query(
-          `INSERT INTO chat_messages (session_id, sender_id, encrypted_blob, wrapped_aes_key_sender, wrapped_aes_key_recipient)
-           VALUES ($1, $2, $3, $4, $5) RETURNING id, created_at`,
-          [session_id, userId, encryptedBlob, wrappedAesKeySender, wrappedAesKeyRecipient]
+          `INSERT INTO chat_messages (session_id, sender_id, encrypted_blob, wrapped_aes_key_sender, wrapped_aes_key_recipient, delivered_at)
+           VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, created_at, delivered_at`,
+          [session_id, userId, encryptedBlob, wrappedAesKeySender, wrappedAesKeyRecipient, deliveredAt]
+        );
+
+        await pool.query(
+          `UPDATE chat_sessions SET updated_at = NOW() WHERE id = $1`,
+          [session_id]
         );
 
         const savedMessage = insertRes.rows[0];
 
-        // 2. Emit to the receiver's personal room
-        io.to(`user:${receiverId}`).emit("receive_message", {
-          id: savedMessage.id,
-          session_id,
-          senderId: userId,
-          encryptedBlob,
-          wrappedAesKeySender,
-          wrappedAesKeyRecipient,
-          timestamp: savedMessage.created_at
-        });
+        // 2. Emit to the receiver's personal room if connected
+        if (isRecipientOnline) {
+          io.to(`user:${receiverId}`).emit("receive_message", {
+            id: savedMessage.id,
+            session_id,
+            senderId: userId,
+            encryptedBlob,
+            wrappedAesKeySender,
+            wrappedAesKeyRecipient,
+            delivered_at: savedMessage.delivered_at,
+            timestamp: savedMessage.created_at
+          });
+        }
 
-        // 3. Let the sender know it reached the server
-        if (callback) callback({ status: "delivered", id: savedMessage.id });
+        // 3. Report accurate status: 'delivered' only when recipient is online, otherwise 'sent'
+        if (callback) {
+          callback({
+            status: isRecipientOnline ? "delivered" : "sent",
+            id: savedMessage.id,
+          });
+        }
 
         // TODO: Trigger Firebase Push Notification if user is offline!
       } catch (error) {
