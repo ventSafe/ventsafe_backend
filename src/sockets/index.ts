@@ -1,7 +1,7 @@
 import { Server as SocketIOServer } from "socket.io";
 import { Server as HttpServer } from "http";
 import { createAdapter } from "@socket.io/redis-adapter";
-import { getRedisClient } from "../config/redis";
+import { getRedisClient, isRedisAvailable } from "../config/redis";
 import { pool } from "../config/database";
 import jwt from "jsonwebtoken";
 import logger from "../utils/logger";
@@ -36,13 +36,26 @@ export function initSockets(server: HttpServer): void {
   });
 
   try {
-    const pubClient = getRedisClient();
-    const subClient = pubClient.duplicate();
-    // Assuming connect is async but already connected locally? duplicate() needs to connect in v4
-    subClient.connect().then(() => {
-      io.adapter(createAdapter(pubClient, subClient));
-      logger.info("Socket.IO Redis Adapter initialized");
-    });
+    if (isRedisAvailable()) {
+      const pubClient = getRedisClient();
+      const subClient = pubClient.duplicate();
+      subClient.on("error", (err) => {
+        logger.warn("Socket.IO Redis subClient error", { error: err.message });
+      });
+      subClient
+        .connect()
+        .then(() => {
+          io.adapter(createAdapter(pubClient, subClient));
+          logger.info("Socket.IO Redis Adapter initialized");
+        })
+        .catch((error) => {
+          logger.warn("Could not connect Redis Adapter for Socket.IO", {
+            error: (error as Error).message,
+          });
+        });
+    } else {
+      logger.warn("Redis not ready — Socket.IO running without Redis Adapter");
+    }
   } catch (error) {
     logger.warn("Could not init Redis Adapter for Socket.IO", { error });
   }

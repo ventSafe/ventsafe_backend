@@ -38,26 +38,26 @@ function initSockets(server) {
             const pubClient = (0, redis_1.getRedisClient)();
             const subClient = pubClient.duplicate();
             subClient.on("error", (err) => {
-                logger_1.default.warn("⚠️ Socket.IO Redis subClient error", { error: err.message });
+                logger_1.default.warn("Socket.IO Redis subClient error", { error: err.message });
             });
             subClient
                 .connect()
                 .then(() => {
                 exports.io.adapter((0, redis_adapter_1.createAdapter)(pubClient, subClient));
-                logger_1.default.info("📡 Socket.IO Redis Adapter initialized");
+                logger_1.default.info("Socket.IO Redis Adapter initialized");
             })
                 .catch((error) => {
-                logger_1.default.warn("⚠️ Could not connect Redis Adapter for Socket.IO", {
+                logger_1.default.warn("Could not connect Redis Adapter for Socket.IO", {
                     error: error.message,
                 });
             });
         }
         else {
-            logger_1.default.warn("⚠️ Redis not ready — Socket.IO running without Redis Adapter");
+            logger_1.default.warn("Redis not ready — Socket.IO running without Redis Adapter");
         }
     }
     catch (error) {
-        logger_1.default.warn("⚠️ Could not init Redis Adapter for Socket.IO", { error });
+        logger_1.default.warn("Could not init Redis Adapter for Socket.IO", { error });
     }
     // Auth Middleware
     exports.io.use((socket, next) => {
@@ -87,7 +87,7 @@ function initSockets(server) {
     });
     exports.io.on("connection", async (socket) => {
         const userId = socket.data.user.userId;
-        logger_1.default.debug(`🔌 Socket connected: ${userId} (${socket.id})`);
+        logger_1.default.debug(`Socket connected: ${userId} (${socket.id})`);
         // Mark online in DB and Redis
         await (0, presence_1.markUserOnline)(userId, socket.id);
         // Join a personal room to receive direct messages easily
@@ -132,10 +132,10 @@ function initSockets(server) {
             socket.to(`user:${receiverId}`).emit("user_stop_typing", { senderId: userId });
         });
         socket.on("disconnect", async () => {
-            logger_1.default.debug(`🔌 Socket disconnected: ${userId} (${socket.id})`);
+            logger_1.default.debug(`Socket disconnected: ${userId} (${socket.id})`);
             await (0, presence_1.markUserOffline)(userId, socket.id);
         });
     });
-    logger_1.default.info("📡 Socket.IO server initialized");
+    logger_1.default.info("Socket.IO server initialized");
 }
 //# sourceMappingURL=index.js.map
