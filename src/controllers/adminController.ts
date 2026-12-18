@@ -18,6 +18,7 @@ import {
   rejectApplication,
   getUsers,
   setUserActiveStatus,
+  getAuthLogs,
 } from "../services/adminService";
 import logger from "../utils/logger";
 
@@ -402,6 +403,28 @@ export async function activateUserHandler(
     const { adminId } = getAdmin(req);
     await setUserActiveStatus(id, true, adminId);
     return sendSuccess(res, { id }, "User activated.");
+  } catch (error) {
+    next(error);
+  }
+}
+
+// ─── GET /api/admin/logs ──────────────────────────────────────────────────────
+
+export async function listAuthLogsHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const { action, success, search, page, limit } = req.query;
+    const result = await getAuthLogs({
+      action: action as string,
+      success: success as string,
+      search: search as string,
+      page: page ? parseInt(page as string, 10) : 1,
+      limit: limit ? parseInt(limit as string, 10) : 30,
+    });
+    return sendSuccess(res, result);
   } catch (error) {
     next(error);
   }

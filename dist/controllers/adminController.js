@@ -18,6 +18,7 @@ exports.rejectApplicationHandler = rejectApplicationHandler;
 exports.listUsersHandler = listUsersHandler;
 exports.deactivateUserHandler = deactivateUserHandler;
 exports.activateUserHandler = activateUserHandler;
+exports.listAuthLogsHandler = listAuthLogsHandler;
 exports.adminLogout = adminLogout;
 const bcryptjs_1 = __importDefault(require("bcryptjs"));
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
@@ -263,6 +264,23 @@ async function activateUserHandler(req, res, next) {
         const { adminId } = getAdmin(req);
         await (0, adminService_1.setUserActiveStatus)(id, true, adminId);
         return sendSuccess(res, { id }, "User activated.");
+    }
+    catch (error) {
+        next(error);
+    }
+}
+// ─── GET /api/admin/logs ──────────────────────────────────────────────────────
+async function listAuthLogsHandler(req, res, next) {
+    try {
+        const { action, success, search, page, limit } = req.query;
+        const result = await (0, adminService_1.getAuthLogs)({
+            action: action,
+            success: success,
+            search: search,
+            page: page ? parseInt(page, 10) : 1,
+            limit: limit ? parseInt(limit, 10) : 30,
+        });
+        return sendSuccess(res, result);
     }
     catch (error) {
         next(error);

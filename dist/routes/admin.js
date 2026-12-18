@@ -76,5 +76,7 @@ router.post("/applications/:id/reject", adminAuthenticate, adminController_1.rej
 router.get("/users", adminAuthenticate, adminController_1.listUsersHandler);
 router.patch("/users/:id/deactivate", adminAuthenticate, superAdminOnly, adminController_1.deactivateUserHandler);
 router.patch("/users/:id/activate", adminAuthenticate, superAdminOnly, adminController_1.activateUserHandler);
+// ─── Security & Auth Audit Logs ───────────────────────────────────────────────
+router.get("/logs", adminAuthenticate, adminController_1.listAuthLogsHandler);
 exports.default = router;
 //# sourceMappingURL=admin.js.map

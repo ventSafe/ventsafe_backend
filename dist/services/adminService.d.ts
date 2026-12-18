@@ -60,4 +60,32 @@ export declare function getUsers(filters: {
     total: number;
 }>;
 export declare function setUserActiveStatus(userId: string, isActive: boolean, adminId: string): Promise<void>;
+export interface AuthLogRecord {
+    id: string;
+    user_id: string | null;
+    anonymous_id: string;
+    anonymous_name: string | null;
+    user_role: string | null;
+    action: string;
+    ip_address: string | null;
+    user_agent: string | null;
+    success: boolean;
+    failure_reason: string | null;
+    created_at: Date;
+}
+export declare function getAuthLogs(filters: {
+    action?: string;
+    success?: string;
+    search?: string;
+    page?: number;
+    limit?: number;
+}): Promise<{
+    logs: AuthLogRecord[];
+    total: number;
+    summary: {
+        totalLogs: number;
+        failedCount: number;
+        last24hCount: number;
+    };
+}>;
 //# sourceMappingURL=adminService.d.ts.map

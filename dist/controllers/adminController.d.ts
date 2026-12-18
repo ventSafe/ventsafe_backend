@@ -14,5 +14,6 @@ export declare function rejectApplicationHandler(req: Request, res: Response, ne
 export declare function listUsersHandler(req: Request, res: Response, next: NextFunction): Promise<Response<any, Record<string, any>> | undefined>;
 export declare function deactivateUserHandler(req: Request, res: Response, next: NextFunction): Promise<Response<any, Record<string, any>> | undefined>;
 export declare function activateUserHandler(req: Request, res: Response, next: NextFunction): Promise<Response<any, Record<string, any>> | undefined>;
+export declare function listAuthLogsHandler(req: Request, res: Response, next: NextFunction): Promise<Response<any, Record<string, any>> | undefined>;
 export declare function adminLogout(req: Request, res: Response, next: NextFunction): Promise<Response<any, Record<string, any>> | undefined>;
 //# sourceMappingURL=adminController.d.ts.map

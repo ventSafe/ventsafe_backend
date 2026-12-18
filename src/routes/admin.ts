@@ -17,6 +17,7 @@ import {
   listUsersHandler,
   deactivateUserHandler,
   activateUserHandler,
+  listAuthLogsHandler,
 } from "../controllers/adminController";
 
 const router = Router();
@@ -137,5 +138,8 @@ router.patch(
   superAdminOnly,
   activateUserHandler,
 );
+
+// ─── Security & Auth Audit Logs ───────────────────────────────────────────────
+router.get("/logs", adminAuthenticate, listAuthLogsHandler);
 
 export default router;

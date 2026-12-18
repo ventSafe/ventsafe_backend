@@ -513,3 +513,123 @@ export async function setUserActiveStatus(
     by: adminId,
   });
 }
+
+// ─── Security & Auth Audit Logs (auth_logs) ───────────────────────────────────
+
+export interface AuthLogRecord {
+  id: string;
+  user_id: string | null;
+  anonymous_id: string;
+  anonymous_name: string | null;
+  user_role: string | null;
+  action: string;
+  ip_address: string | null;
+  user_agent: string | null;
+  success: boolean;
+  failure_reason: string | null;
+  created_at: Date;
+}
+
+export async function getAuthLogs(filters: {
+  action?: string;
+  success?: string;
+  search?: string;
+  page?: number;
+  limit?: number;
+}): Promise<{
+  logs: AuthLogRecord[];
+  total: number;
+  summary: { totalLogs: number; failedCount: number; last24hCount: number };
+}> {
+  const {
+    action,
+    success,
+    search,
+    page = 1,
+    limit = 30,
+  } = filters;
+
+  const safeLimit = Math.min(Math.max(limit, 1), 100);
+  const safePage = Math.max(page, 1);
+  const offset = (safePage - 1) * safeLimit;
+
+  const conditions: string[] = [];
+  const params: any[] = [];
+  let paramCount = 0;
+
+  if (action && action !== "all") {
+    paramCount++;
+    conditions.push(`al.action = $${paramCount}`);
+    params.push(action);
+  }
+
+  if (success === "true" || success === "false") {
+    paramCount++;
+    conditions.push(`al.success = $${paramCount}`);
+    params.push(success === "true");
+  }
+
+  if (search && search.trim()) {
+    paramCount++;
+    conditions.push(
+      `(al.anonymous_id ILIKE $${paramCount} OR COALESCE(u.anonymous_name, '') ILIKE $${paramCount} OR COALESCE(al.ip_address, '') ILIKE $${paramCount} OR COALESCE(al.failure_reason, '') ILIKE $${paramCount})`,
+    );
+    params.push(`%${search.trim()}%`);
+  }
+
+  const where =
+    conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+
+  const countRows = (await query(
+    `SELECT COUNT(*) AS count
+     FROM auth_logs al
+     LEFT JOIN users u ON u.id = al.user_id
+     ${where}`,
+    params,
+  )) as { count: string }[];
+
+  const summaryRows = (await query(
+    `SELECT
+       COUNT(*)::text AS total_logs,
+       COUNT(*) FILTER (WHERE success = FALSE)::text AS failed_count,
+       COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '24 hours')::text AS last_24h_count
+     FROM auth_logs`,
+  )) as { total_logs: string; failed_count: string; last_24h_count: string }[];
+
+  const logs = (await query(
+    `SELECT
+       al.id,
+       al.user_id,
+       al.anonymous_id,
+       u.anonymous_name,
+       u.role AS user_role,
+       al.action,
+       al.ip_address,
+       al.user_agent,
+       al.success,
+       al.failure_reason,
+       al.created_at
+     FROM auth_logs al
+     LEFT JOIN users u ON u.id = al.user_id
+     ${where}
+     ORDER BY al.created_at DESC
+     LIMIT $${paramCount + 1} OFFSET $${paramCount + 2}`,
+    [...params, safeLimit, offset],
+  )) as AuthLogRecord[];
+
+  const s = summaryRows[0] ?? {
+    total_logs: "0",
+    failed_count: "0",
+    last_24h_count: "0",
+  };
+
+  return {
+    logs,
+    total: parseInt(countRows[0]?.count ?? "0", 10),
+    summary: {
+      totalLogs: parseInt(s.total_logs, 10),
+      failedCount: parseInt(s.failed_count, 10),
+      last24hCount: parseInt(s.last_24h_count, 10),
+    },
+  };
+}
