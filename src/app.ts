@@ -15,6 +15,7 @@ import postsRouter from "./routes/posts";
 import resourcesRouter from "./routes/resources";
 import moodRouter from "./routes/mood";
 import chatRoutes from "./routes/chat";
+import contactRoutes from "./routes/contact";
 import logger from "./utils/logger";
 
 const app = express();
@@ -112,6 +113,9 @@ app.use("/api/counsellors", counsellorRoutes);  // plural  — what the frontend
 
 // Real-Time Chat & "Double-Blind" Communication
 app.use("/api/chat", chatRoutes);
+
+// Public Contact & Support Inquiries
+app.use("/api/contact", contactRoutes);
 
 // ─── Error Handling ───────────────────────────────────────────────────────────
 

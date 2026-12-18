@@ -7,6 +7,7 @@ exports.verifyEmailConnection = verifyEmailConnection;
 exports.sendApplicationReceived = sendApplicationReceived;
 exports.sendApplicationApproved = sendApplicationApproved;
 exports.sendApplicationRejected = sendApplicationRejected;
+exports.sendContactNotification = sendContactNotification;
 const nodemailer_1 = __importDefault(require("nodemailer"));
 const logger_1 = __importDefault(require("../utils/logger"));
 // ─── Transporter ─────────────────────────────────────────────────────────────
@@ -205,5 +206,78 @@ async function sendApplicationRejected(toEmail, anonymousName, reason) {
         html,
     });
     logger_1.default.info("Application rejected email sent", { anonymousName });
+}
+function escapeHtml(text) {
+    return text
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+// ─── Send Contact Form Notification ──────────────────────────────────────────
+async function sendContactNotification(payload) {
+    const recipient = process.env.ADMIN_EMAIL || process.env.EMAIL_FROM || process.env.GMAIL_USER;
+    if (!recipient || !process.env.GMAIL_USER || !process.env.GMAIL_APP_PASSWORD) {
+        logger_1.default.warn("Contact notification skipped: email credentials not configured");
+        return false;
+    }
+    const safeName = escapeHtml(payload.name);
+    const safeEmail = escapeHtml(payload.email);
+    const safeSubject = escapeHtml(payload.subject);
+    const safeMessage = escapeHtml(payload.message).replace(/\n/g, "<br/>");
+    const html = `
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <style>
+        body { font-family: 'Segoe UI', Arial, sans-serif; background: #EFF0FF; margin: 0; padding: 0; }
+        .container { max-width: 560px; margin: 32px auto; background: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 20px rgba(0,5,98,0.1); }
+        .header { background: #000562; padding: 24px 32px; color: #ffffff; }
+        .header h1 { margin: 0; font-size: 20px; }
+        .body { padding: 28px 32px; color: #222222; font-size: 14px; line-height: 1.6; }
+        .meta { background: #F5F5FF; border-left: 4px solid #000562; padding: 12px 16px; border-radius: 6px; margin-bottom: 18px; }
+        .msg-box { background: #FAFAFF; border: 1px solid #E2E4F0; border-radius: 8px; padding: 16px; }
+        .footer { background: #F5F5FF; padding: 16px 32px; text-align: center; font-size: 12px; color: #777; }
+      </style>
+    </head>
+    <body>
+      <div class="container">
+        <div class="header">
+          <h1>VentSafe Support Inquiry</h1>
+        </div>
+        <div class="body">
+          <div class="meta">
+            <p style="margin:0 0 4px;"><strong>From:</strong> ${safeName} (&lt;${safeEmail}&gt;)</p>
+            <p style="margin:0 0 4px;"><strong>Subject:</strong> ${safeSubject}</p>
+            <p style="margin:0;"><strong>Reference:</strong> ${payload.referenceId}</p>
+          </div>
+          <div class="msg-box">${safeMessage}</div>
+        </div>
+        <div class="footer">
+          Reply directly to this email to respond to ${safeName}.
+        </div>
+      </div>
+    </body>
+    </html>
+  `;
+    try {
+        await transporter.sendMail({
+            from: process.env.EMAIL_FROM || process.env.GMAIL_USER,
+            to: recipient,
+            replyTo: payload.email,
+            subject: `[VentSafe Contact] ${payload.subject}`,
+            html,
+        });
+        logger_1.default.info("Contact inquiry email sent", { referenceId: payload.referenceId });
+        return true;
+    }
+    catch (error) {
+        logger_1.default.warn("Contact inquiry email failed (saved in DB)", {
+            referenceId: payload.referenceId,
+            error: error.message,
+        });
+        return false;
+    }
 }
 //# sourceMappingURL=emailService.js.map

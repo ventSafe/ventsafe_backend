@@ -703,6 +703,18 @@ const migrations = [
   `ALTER TABLE posts DROP CONSTRAINT IF EXISTS posts_privacy_check`,
   `ALTER TABLE posts ADD CONSTRAINT posts_privacy_check
      CHECK (privacy IN ('private', 'following_counsellors', 'all_counsellors', 'following_students', 'all_students', 'public'))`,
+
+  // Contact form submissions
+  `CREATE TABLE IF NOT EXISTS contact_messages (
+    id         UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    name       VARCHAR(150) NOT NULL,
+    email      VARCHAR(255) NOT NULL,
+    subject    VARCHAR(255) NOT NULL,
+    message    TEXT NOT NULL,
+    ip_address VARCHAR(45),
+    status     VARCHAR(20) NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'read', 'resolved')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
 ];
 
 

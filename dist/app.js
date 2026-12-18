@@ -19,6 +19,7 @@ const posts_1 = __importDefault(require("./routes/posts"));
 const resources_1 = __importDefault(require("./routes/resources"));
 const mood_1 = __importDefault(require("./routes/mood"));
 const chat_1 = __importDefault(require("./routes/chat"));
+const contact_1 = __importDefault(require("./routes/contact"));
 const logger_1 = __importDefault(require("./utils/logger"));
 const app = (0, express_1.default)();
 // ─── Security ─────────────────────────────────────────────────────────────────
@@ -94,6 +95,8 @@ app.use("/api/counsellor", counsellor_1.default); // singular — existing
 app.use("/api/counsellors", counsellor_1.default); // plural  — what the frontend calls
 // Real-Time Chat & "Double-Blind" Communication
 app.use("/api/chat", chat_1.default);
+// Public Contact & Support Inquiries
+app.use("/api/contact", contact_1.default);
 // ─── Error Handling ───────────────────────────────────────────────────────────
 app.use(errorHandler_1.notFound);
 app.use(errorHandler_1.errorHandler);
