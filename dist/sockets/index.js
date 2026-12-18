@@ -12,6 +12,7 @@ const database_1 = require("../config/database");
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const logger_1 = __importDefault(require("../utils/logger"));
 const presence_1 = require("./presence");
+const firebase_1 = require("../services/firebase");
 function initSockets(server) {
     const allowedOrigins = (process.env.FRONTEND_URL || "http://localhost:3000")
         .split(",")
@@ -154,7 +155,9 @@ function initSockets(server) {
                         id: savedMessage.id,
                     });
                 }
-                // TODO: Trigger Firebase Push Notification if user is offline!
+                if (!isRecipientOnline && receiverId) {
+                    void (0, firebase_1.sendOfflineChatNotification)(session_id, userId, receiverId);
+                }
             }
             catch (error) {
                 logger_1.default.error("Socket error on send_message", { error });

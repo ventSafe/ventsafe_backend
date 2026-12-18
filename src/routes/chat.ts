@@ -6,6 +6,8 @@ import {
   saveMessage, 
   getActiveSessions, 
   registerDeviceToken,
+  unregisterDeviceToken,
+  getPushNotificationStatus,
   getCounselorNote,
   saveCounselorNote,
   listCounselorNotes,
@@ -35,7 +37,9 @@ router.get("/notes", listCounselorNotes);
 router.get("/sessions/:sessionId/notes", getCounselorNote);
 router.post("/sessions/:sessionId/notes", saveCounselorNote);
 
-// FCM token endpoint
+// FCM token endpoints
 router.post("/device-token", registerDeviceToken);
+router.delete("/device-token", unregisterDeviceToken);
+router.get("/device-token/status", getPushNotificationStatus);
 
 export default router;

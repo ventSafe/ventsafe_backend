@@ -3,6 +3,7 @@ import pool from "../config/database";
 import logger from "../utils/logger";
 import { AuthenticatedRequest as AuthRequest } from "../types/index";
 import { io } from "../sockets";
+import { isFirebaseConfigured, sendOfflineChatNotification } from "../services/firebase";
 
 /**
  * Initialize a chat session between a student and a counsellor
@@ -107,6 +108,22 @@ export const saveMessage = async (req: AuthRequest, res: Response): Promise<void
       [sessionId, senderId, encryptedBlob, wrappedAesKeySender, wrappedAesKeyRecipient]
     );
 
+    const sessionRes = await pool.query<{ student_id: string; counsellor_id: string }>(
+      `SELECT student_id, counsellor_id FROM chat_sessions WHERE id = $1`,
+      [sessionId]
+    );
+    const sessionRow = sessionRes.rows[0];
+    if (sessionRow) {
+      const receiverId =
+        sessionRow.student_id === senderId ? sessionRow.counsellor_id : sessionRow.student_id;
+      if (receiverId && io) {
+        const sockets = await io.in(`user:${receiverId}`).fetchSockets();
+        if (sockets.length === 0) {
+          void sendOfflineChatNotification(sessionId, senderId, receiverId);
+        }
+      }
+    }
+
     res.status(201).json({ message: insertRes.rows[0] });
   } catch (error) {
     logger.error("Failed to save message", { error });
@@ -170,6 +187,50 @@ export const registerDeviceToken = async (req: AuthRequest, res: Response): Prom
     res.json({ success: true });
   } catch (error) {
     logger.error("Failed to register device token", { error });
+    res.status(500).json({ error: "Internal server error" });
+  }
+};
+
+/**
+ * Unregister FCM device token (when user disables push notifications or logs out)
+ */
+export const unregisterDeviceToken = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const { userId } = req.user!;
+    const { fcmToken } = (req.body || {}) as { fcmToken?: string };
+
+    if (fcmToken) {
+      await pool.query(
+        `DELETE FROM device_tokens WHERE user_id = $1 AND fcm_token = $2`,
+        [userId, fcmToken]
+      );
+    } else {
+      await pool.query(`DELETE FROM device_tokens WHERE user_id = $1`, [userId]);
+    }
+
+    res.json({ success: true });
+  } catch (error) {
+    logger.error("Failed to unregister device token", { error });
+    res.status(500).json({ error: "Internal server error" });
+  }
+};
+
+/**
+ * Get push notification registration status for the current user
+ */
+export const getPushNotificationStatus = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const { userId } = req.user!;
+    const countRes = await pool.query<{ count: string }>(
+      `SELECT COUNT(*)::text AS count FROM device_tokens WHERE user_id = $1`,
+      [userId]
+    );
+    res.json({
+      firebaseEnabled: isFirebaseConfigured(),
+      registeredDevices: parseInt(countRes.rows[0]?.count || "0", 10),
+    });
+  } catch (error) {
+    logger.error("Failed to fetch push notification status", { error });
     res.status(500).json({ error: "Internal server error" });
   }
 };

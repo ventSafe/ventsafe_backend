@@ -6,6 +6,7 @@ import { pool } from "../config/database";
 import jwt from "jsonwebtoken";
 import logger from "../utils/logger";
 import { markUserOnline, markUserOffline } from "./presence";
+import { sendOfflineChatNotification } from "../services/firebase";
 
 export let io: SocketIOServer;
 
@@ -182,7 +183,9 @@ export function initSockets(server: HttpServer): void {
           });
         }
 
-        // TODO: Trigger Firebase Push Notification if user is offline!
+        if (!isRecipientOnline && receiverId) {
+          void sendOfflineChatNotification(session_id, userId, receiverId);
+        }
       } catch (error) {
         logger.error("Socket error on send_message", { error });
         if (callback) callback({ status: "error", error: "Failed to send" });

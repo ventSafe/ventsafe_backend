@@ -22,6 +22,14 @@ export declare const getActiveSessions: (req: AuthRequest, res: Response) => Pro
  */
 export declare const registerDeviceToken: (req: AuthRequest, res: Response) => Promise<void>;
 /**
+ * Unregister FCM device token (when user disables push notifications or logs out)
+ */
+export declare const unregisterDeviceToken: (req: AuthRequest, res: Response) => Promise<void>;
+/**
+ * Get push notification registration status for the current user
+ */
+export declare const getPushNotificationStatus: (req: AuthRequest, res: Response) => Promise<void>;
+/**
  * Fetch the encrypted clinical note for a student in a counsellor's session
  */
 export declare const getCounselorNote: (req: AuthRequest, res: Response) => Promise<void>;

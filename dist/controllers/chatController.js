@@ -3,10 +3,11 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.reportChatSession = exports.markSessionMessagesRead = exports.updateSessionStatus = exports.listCounselorNotes = exports.saveCounselorNote = exports.getCounselorNote = exports.registerDeviceToken = exports.getActiveSessions = exports.saveMessage = exports.getChatHistory = exports.initializeSession = void 0;
+exports.reportChatSession = exports.markSessionMessagesRead = exports.updateSessionStatus = exports.listCounselorNotes = exports.saveCounselorNote = exports.getCounselorNote = exports.getPushNotificationStatus = exports.unregisterDeviceToken = exports.registerDeviceToken = exports.getActiveSessions = exports.saveMessage = exports.getChatHistory = exports.initializeSession = void 0;
 const database_1 = __importDefault(require("../config/database"));
 const logger_1 = __importDefault(require("../utils/logger"));
 const sockets_1 = require("../sockets");
+const firebase_1 = require("../services/firebase");
 /**
  * Initialize a chat session between a student and a counsellor
  * If it already exists, returns the existing session
@@ -85,6 +86,17 @@ const saveMessage = async (req, res) => {
         }
         const insertRes = await database_1.default.query(`INSERT INTO chat_messages (session_id, sender_id, encrypted_blob, wrapped_aes_key_sender, wrapped_aes_key_recipient)
        VALUES ($1, $2, $3, $4, $5) RETURNING id, created_at`, [sessionId, senderId, encryptedBlob, wrappedAesKeySender, wrappedAesKeyRecipient]);
+        const sessionRes = await database_1.default.query(`SELECT student_id, counsellor_id FROM chat_sessions WHERE id = $1`, [sessionId]);
+        const sessionRow = sessionRes.rows[0];
+        if (sessionRow) {
+            const receiverId = sessionRow.student_id === senderId ? sessionRow.counsellor_id : sessionRow.student_id;
+            if (receiverId && sockets_1.io) {
+                const sockets = await sockets_1.io.in(`user:${receiverId}`).fetchSockets();
+                if (sockets.length === 0) {
+                    void (0, firebase_1.sendOfflineChatNotification)(sessionId, senderId, receiverId);
+                }
+            }
+        }
         res.status(201).json({ message: insertRes.rows[0] });
     }
     catch (error) {
@@ -143,6 +155,45 @@ const registerDeviceToken = async (req, res) => {
     }
 };
 exports.registerDeviceToken = registerDeviceToken;
+/**
+ * Unregister FCM device token (when user disables push notifications or logs out)
+ */
+const unregisterDeviceToken = async (req, res) => {
+    try {
+        const { userId } = req.user;
+        const { fcmToken } = (req.body || {});
+        if (fcmToken) {
+            await database_1.default.query(`DELETE FROM device_tokens WHERE user_id = $1 AND fcm_token = $2`, [userId, fcmToken]);
+        }
+        else {
+            await database_1.default.query(`DELETE FROM device_tokens WHERE user_id = $1`, [userId]);
+        }
+        res.json({ success: true });
+    }
+    catch (error) {
+        logger_1.default.error("Failed to unregister device token", { error });
+        res.status(500).json({ error: "Internal server error" });
+    }
+};
+exports.unregisterDeviceToken = unregisterDeviceToken;
+/**
+ * Get push notification registration status for the current user
+ */
+const getPushNotificationStatus = async (req, res) => {
+    try {
+        const { userId } = req.user;
+        const countRes = await database_1.default.query(`SELECT COUNT(*)::text AS count FROM device_tokens WHERE user_id = $1`, [userId]);
+        res.json({
+            firebaseEnabled: (0, firebase_1.isFirebaseConfigured)(),
+            registeredDevices: parseInt(countRes.rows[0]?.count || "0", 10),
+        });
+    }
+    catch (error) {
+        logger_1.default.error("Failed to fetch push notification status", { error });
+        res.status(500).json({ error: "Internal server error" });
+    }
+};
+exports.getPushNotificationStatus = getPushNotificationStatus;
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /**
  * Validates that the caller is the counsellor assigned to :sessionId and returns the studentId.
