@@ -8,9 +8,12 @@ import {
 } from '../blockchain/keys';
 import {
   verifyRefreshToken,
-  generateAccessToken,
+  generateTokenPair,
   saveRefreshToken,
   validateRefreshToken,
+  rotateSessionRefreshToken,
+  getActiveUserSessions,
+  revokeUserSessionById,
   revokeRefreshToken,
   revokeAllUserTokens,
   blacklistToken,
@@ -171,8 +174,8 @@ export async function refreshToken(req: Request, res: Response, next: NextFuncti
     }
 
     // Check DB for token validity (handles revocation)
-    const isValid = await validateRefreshToken(token);
-    if (!isValid) {
+    const sessionRecord = await validateRefreshToken(token);
+    if (!sessionRecord) {
       throw new AppError('Refresh token has been revoked.', 401, 'REVOKED_REFRESH_TOKEN');
     }
 
@@ -182,19 +185,39 @@ export async function refreshToken(req: Request, res: Response, next: NextFuncti
       throw new AppError('User not found or inactive.', 401, 'USER_INACTIVE');
     }
 
-    // Rotate: revoke old, issue new
-    await revokeRefreshToken(token);
-
-    const newAccessToken = generateAccessToken({
+    // Rotate refresh token on the same session ID so device tracking stays accurate
+    const tokens = generateTokenPair({
       userId: user.id,
       anonymousId: user.anonymous_id,
       role: user.role,
       tokenVersion: user.token_version ?? 0,
+      sessionId: sessionRecord.id,
+    });
+
+    await rotateSessionRefreshToken(
+      sessionRecord.id,
+      tokens.refreshToken,
+      getClientIP(req),
+      req.headers['user-agent'],
+    );
+
+    res.cookie('refreshToken', tokens.refreshToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'strict',
+      maxAge: 30 * 24 * 60 * 60 * 1000,
+    });
+
+    res.cookie('ventsafe-token', tokens.token, {
+      httpOnly: false,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      maxAge: 30 * 24 * 60 * 60 * 1000,
     });
 
     logger.debug('Access token refreshed', { userId: user.id });
 
-    return sendSuccess(res, { token: newAccessToken }, 'Token refreshed');
+    return sendSuccess(res, { token: tokens.token }, 'Token refreshed');
   } catch (error) {
     next(error);
   }
@@ -266,6 +289,81 @@ export async function logoutAll(req: Request, res: Response, next: NextFunction)
     logger.info('User logged out from all devices', { userId: req.user.userId });
 
     return sendSuccess(res, null, 'Logged out from all devices');
+  } catch (error) {
+    next(error);
+  }
+}
+
+// ─── GET /auth/sessions ───────────────────────────────────────────────────────
+
+export async function getSessions(req: Request, res: Response, next: NextFunction) {
+  try {
+    if (!req.user?.userId) {
+      throw new AppError('Not authenticated.', 401, 'UNAUTHENTICATED');
+    }
+
+    const currentRefreshToken = req.cookies?.refreshToken;
+    const sessions = await getActiveUserSessions(
+      req.user.userId,
+      req.user.sessionId,
+      currentRefreshToken,
+    );
+
+    return sendSuccess(res, { sessions });
+  } catch (error) {
+    next(error);
+  }
+}
+
+// ─── DELETE /auth/sessions/:sessionId ─────────────────────────────────────────
+
+export async function revokeSession(req: Request, res: Response, next: NextFunction) {
+  try {
+    if (!req.user?.userId) {
+      throw new AppError('Not authenticated.', 401, 'UNAUTHENTICATED');
+    }
+
+    const { sessionId } = req.params;
+    const uuidRegex =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!sessionId || !uuidRegex.test(sessionId)) {
+      throw new AppError('Invalid session ID.', 400, 'INVALID_SESSION_ID');
+    }
+
+    const currentRefreshToken = req.cookies?.refreshToken;
+    const sessionsBefore = await getActiveUserSessions(
+      req.user.userId,
+      req.user.sessionId,
+      currentRefreshToken,
+    );
+    const targetSession = sessionsBefore.find((s) => s.id === sessionId);
+    if (!targetSession) {
+      throw new AppError('Device session not found or already logged out.', 404, 'SESSION_NOT_FOUND');
+    }
+
+    const revoked = await revokeUserSessionById(req.user.userId, sessionId);
+    if (!revoked) {
+      throw new AppError('Device session not found or already logged out.', 404, 'SESSION_NOT_FOUND');
+    }
+
+    const revokedCurrentSession = targetSession.isCurrent;
+    if (revokedCurrentSession) {
+      await clearCurrentSessionAuth(req, res);
+    }
+
+    logger.info('User revoked specific device session', {
+      userId: req.user.userId,
+      sessionId,
+      revokedCurrentSession,
+    });
+
+    return sendSuccess(
+      res,
+      { revokedCurrentSession },
+      revokedCurrentSession
+        ? 'Logged out from current device.'
+        : 'Device logged out successfully.',
+    );
   } catch (error) {
     next(error);
   }

@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import {
   SignupRequest,
   SignupResponse,
@@ -88,16 +89,24 @@ export async function signupService(
   // 4. Save blockchain identity (DID)
   await saveBlockchainIdentity(user.id, did, publicKey);
 
-  // 6. Generate JWT tokens
+  // 6. Generate JWT tokens bound to a persistent session ID
+  const signupSessionId = crypto.randomUUID();
   const tokens = generateTokenPair({
     userId: user.id,
     anonymousId: user.anonymous_id,
     role: user.role,
     tokenVersion: user.token_version ?? 0,
+    sessionId: signupSessionId,
   });
 
   // 7. Persist refresh token
-  await saveRefreshToken(user.id, tokens.refreshToken, ipAddress, userAgent);
+  await saveRefreshToken(
+    user.id,
+    tokens.refreshToken,
+    ipAddress,
+    userAgent,
+    signupSessionId,
+  );
 
   // 8. Log success
   await logAuthAction("signup", true, {
@@ -209,16 +218,24 @@ export async function loginService(
     await updateSignupStatus(user.id, "complete");
   }
 
-  // 5. Generate tokens
+  // 5. Generate tokens bound to a persistent session ID
+  const loginSessionId = crypto.randomUUID();
   const tokens = generateTokenPair({
     userId: user.id,
     anonymousId: user.anonymous_id,
     role: user.role,
     tokenVersion: user.token_version ?? 0,
+    sessionId: loginSessionId,
   });
 
   // 6. Persist refresh token
-  await saveRefreshToken(user.id, tokens.refreshToken, ipAddress, userAgent);
+  await saveRefreshToken(
+    user.id,
+    tokens.refreshToken,
+    ipAddress,
+    userAgent,
+    loginSessionId,
+  );
 
   // 7. Log success
   await logAuthAction("login", true, {

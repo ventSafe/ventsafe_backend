@@ -12,6 +12,9 @@ exports.blacklistToken = blacklistToken;
 exports.isTokenBlacklisted = isTokenBlacklisted;
 exports.saveRefreshToken = saveRefreshToken;
 exports.validateRefreshToken = validateRefreshToken;
+exports.rotateSessionRefreshToken = rotateSessionRefreshToken;
+exports.getActiveUserSessions = getActiveUserSessions;
+exports.revokeUserSessionById = revokeUserSessionById;
 exports.revokeRefreshToken = revokeRefreshToken;
 exports.revokeAllUserTokens = revokeAllUserTokens;
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
@@ -68,17 +71,44 @@ async function blacklistToken(token, expiresAt) {
 async function isTokenBlacklisted(token) {
     return redis_1.redis.exists(`blacklist:${token}`);
 }
-// ─── Refresh Token Persistence (PostgreSQL) ───────────────────────────────────
-async function saveRefreshToken(userId, refreshToken, ipAddress, userAgent) {
+function summarizeUserAgent(ua) {
+    if (!ua)
+        return "Unknown device";
+    let browser = "Browser";
+    if (ua.includes("Edg/"))
+        browser = "Edge";
+    else if (ua.includes("OPR/") || ua.includes("Opera"))
+        browser = "Opera";
+    else if (ua.includes("Chrome/"))
+        browser = "Chrome";
+    else if (ua.includes("Firefox/"))
+        browser = "Firefox";
+    else if (ua.includes("Safari/"))
+        browser = "Safari";
+    let os = "Device";
+    if (ua.includes("Windows"))
+        os = "Windows";
+    else if (ua.includes("iPhone") || ua.includes("iPad"))
+        os = "iOS";
+    else if (ua.includes("Android"))
+        os = "Android";
+    else if (ua.includes("Mac OS X"))
+        os = "macOS";
+    else if (ua.includes("Linux"))
+        os = "Linux";
+    return `${browser} on ${os}`;
+}
+async function saveRefreshToken(userId, refreshToken, ipAddress, userAgent, sessionId) {
     const tokenHash = crypto_1.default
         .createHash("sha256")
         .update(refreshToken)
         .digest("hex");
-    // Parse expiry from token
+    const id = sessionId || crypto_1.default.randomUUID();
     const decoded = verifyRefreshToken(refreshToken);
     const expiresAt = new Date((decoded.exp || 0) * 1000);
-    await (0, database_1.query)(`INSERT INTO refresh_tokens (user_id, token_hash, expires_at, ip_address, user_agent)
-     VALUES ($1, $2, $3, $4, $5)`, [userId, tokenHash, expiresAt, ipAddress, userAgent]);
+    await (0, database_1.query)(`INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, ip_address, user_agent)
+     VALUES ($1, $2, $3, $4, $5, $6)`, [id, userId, tokenHash, expiresAt, ipAddress, userAgent]);
+    return id;
 }
 async function validateRefreshToken(refreshToken) {
     const tokenHash = crypto_1.default
@@ -89,7 +119,49 @@ async function validateRefreshToken(refreshToken) {
      WHERE token_hash = $1
        AND is_revoked = FALSE
        AND expires_at > NOW()`, [tokenHash]);
-    return !!record;
+    return record;
+}
+async function rotateSessionRefreshToken(sessionId, newRefreshToken, ipAddress, userAgent) {
+    const tokenHash = crypto_1.default
+        .createHash("sha256")
+        .update(newRefreshToken)
+        .digest("hex");
+    const decoded = verifyRefreshToken(newRefreshToken);
+    const expiresAt = new Date((decoded.exp || 0) * 1000);
+    await (0, database_1.query)(`UPDATE refresh_tokens
+     SET token_hash = $2,
+         expires_at = $3,
+         ip_address = COALESCE($4, ip_address),
+         user_agent = COALESCE($5, user_agent)
+     WHERE id = $1 AND is_revoked = FALSE`, [sessionId, tokenHash, expiresAt, ipAddress ?? null, userAgent ?? null]);
+}
+async function getActiveUserSessions(userId, currentSessionId, currentRefreshToken) {
+    const currentHash = currentRefreshToken
+        ? crypto_1.default.createHash("sha256").update(currentRefreshToken).digest("hex")
+        : null;
+    const rows = await (0, database_1.query)(`SELECT id, token_hash, ip_address, user_agent, created_at, expires_at
+     FROM refresh_tokens
+     WHERE user_id = $1
+       AND is_revoked = FALSE
+       AND expires_at > NOW()
+     ORDER BY created_at DESC`, [userId]);
+    return rows.map((row) => ({
+        id: row.id,
+        ipAddress: row.ip_address,
+        userAgent: row.user_agent,
+        deviceLabel: summarizeUserAgent(row.user_agent),
+        createdAt: new Date(row.created_at).toISOString(),
+        expiresAt: new Date(row.expires_at).toISOString(),
+        isCurrent: (!!currentSessionId && row.id === currentSessionId) ||
+            (!!currentHash && row.token_hash === currentHash),
+    }));
+}
+async function revokeUserSessionById(userId, sessionId) {
+    const rows = await (0, database_1.query)(`UPDATE refresh_tokens
+     SET is_revoked = TRUE
+     WHERE id = $1 AND user_id = $2 AND is_revoked = FALSE
+     RETURNING id`, [sessionId, userId]);
+    return rows.length > 0;
 }
 async function revokeRefreshToken(refreshToken) {
     const tokenHash = crypto_1.default

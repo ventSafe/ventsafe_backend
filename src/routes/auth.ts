@@ -8,6 +8,8 @@ import {
   refreshToken,
   logout,
   logoutAll,
+  getSessions,
+  revokeSession,
   getMe,
   checkAccount,
   heartbeat,
@@ -56,6 +58,8 @@ router.post("/verify-keys", authRateLimiter, verifyKeys);
 router.delete("/account", authenticate, deleteAccount);
 router.post("/pin-confirmed", authenticate, pinConfirmed); // Signup step 3 — PIN saved on client // Forgot PIN — verify keys without starting session
 router.post("/logout/all", authenticate, logoutAll);
+router.get("/sessions", authenticate, getSessions);
+router.delete("/sessions/:sessionId", authenticate, revokeSession);
 
 /**
  * @route  GET /api/auth/me

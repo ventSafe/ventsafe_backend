@@ -38,6 +38,8 @@ router.post("/verify-keys", rateLimit_1.authRateLimiter, authController_1.verify
 router.delete("/account", auth_1.authenticate, authController_1.deleteAccount);
 router.post("/pin-confirmed", auth_1.authenticate, authController_1.pinConfirmed); // Signup step 3 — PIN saved on client // Forgot PIN — verify keys without starting session
 router.post("/logout/all", auth_1.authenticate, authController_1.logoutAll);
+router.get("/sessions", auth_1.authenticate, authController_1.getSessions);
+router.delete("/sessions/:sessionId", auth_1.authenticate, authController_1.revokeSession);
 /**
  * @route  GET /api/auth/me
  * @desc   Get current authenticated user

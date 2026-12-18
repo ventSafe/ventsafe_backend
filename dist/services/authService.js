@@ -6,6 +6,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.signupService = signupService;
 exports.loginService = loginService;
 exports.checkAssociatedAccountService = checkAssociatedAccountService;
+const crypto_1 = __importDefault(require("crypto"));
 const types_1 = require("../types");
 const keys_1 = require("../blockchain/keys");
 const userRepository_1 = require("./userRepository");
@@ -54,15 +55,17 @@ async function signupService(data, ipAddress, userAgent) {
     });
     // 4. Save blockchain identity (DID)
     await (0, userRepository_1.saveBlockchainIdentity)(user.id, did, publicKey);
-    // 6. Generate JWT tokens
+    // 6. Generate JWT tokens bound to a persistent session ID
+    const signupSessionId = crypto_1.default.randomUUID();
     const tokens = (0, jwt_1.generateTokenPair)({
         userId: user.id,
         anonymousId: user.anonymous_id,
         role: user.role,
         tokenVersion: user.token_version ?? 0,
+        sessionId: signupSessionId,
     });
     // 7. Persist refresh token
-    await (0, jwt_1.saveRefreshToken)(user.id, tokens.refreshToken, ipAddress, userAgent);
+    await (0, jwt_1.saveRefreshToken)(user.id, tokens.refreshToken, ipAddress, userAgent, signupSessionId);
     // 8. Log success
     await (0, userRepository_1.logAuthAction)("signup", true, {
         userId: user.id,
@@ -138,15 +141,17 @@ async function loginService(data, ipAddress, userAgent) {
     if (user.role === "student" || user.role === "counselor") {
         await (0, userRepository_1.updateSignupStatus)(user.id, "complete");
     }
-    // 5. Generate tokens
+    // 5. Generate tokens bound to a persistent session ID
+    const loginSessionId = crypto_1.default.randomUUID();
     const tokens = (0, jwt_1.generateTokenPair)({
         userId: user.id,
         anonymousId: user.anonymous_id,
         role: user.role,
         tokenVersion: user.token_version ?? 0,
+        sessionId: loginSessionId,
     });
     // 6. Persist refresh token
-    await (0, jwt_1.saveRefreshToken)(user.id, tokens.refreshToken, ipAddress, userAgent);
+    await (0, jwt_1.saveRefreshToken)(user.id, tokens.refreshToken, ipAddress, userAgent, loginSessionId);
     // 7. Log success
     await (0, userRepository_1.logAuthAction)("login", true, {
         userId: user.id,

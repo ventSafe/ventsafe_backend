@@ -8,6 +8,8 @@ exports.login = login;
 exports.refreshToken = refreshToken;
 exports.logout = logout;
 exports.logoutAll = logoutAll;
+exports.getSessions = getSessions;
+exports.revokeSession = revokeSession;
 exports.getMe = getMe;
 exports.verifyKeys = verifyKeys;
 exports.deleteAccount = deleteAccount;
@@ -127,8 +129,8 @@ async function refreshToken(req, res, next) {
             throw new types_1.AppError('Invalid or expired refresh token.', 401, 'INVALID_REFRESH_TOKEN');
         }
         // Check DB for token validity (handles revocation)
-        const isValid = await (0, jwt_1.validateRefreshToken)(token);
-        if (!isValid) {
+        const sessionRecord = await (0, jwt_1.validateRefreshToken)(token);
+        if (!sessionRecord) {
             throw new types_1.AppError('Refresh token has been revoked.', 401, 'REVOKED_REFRESH_TOKEN');
         }
         // Fetch fresh user data
@@ -136,16 +138,29 @@ async function refreshToken(req, res, next) {
         if (!user || !user.is_active) {
             throw new types_1.AppError('User not found or inactive.', 401, 'USER_INACTIVE');
         }
-        // Rotate: revoke old, issue new
-        await (0, jwt_1.revokeRefreshToken)(token);
-        const newAccessToken = (0, jwt_1.generateAccessToken)({
+        // Rotate refresh token on the same session ID so device tracking stays accurate
+        const tokens = (0, jwt_1.generateTokenPair)({
             userId: user.id,
             anonymousId: user.anonymous_id,
             role: user.role,
             tokenVersion: user.token_version ?? 0,
+            sessionId: sessionRecord.id,
+        });
+        await (0, jwt_1.rotateSessionRefreshToken)(sessionRecord.id, tokens.refreshToken, getClientIP(req), req.headers['user-agent']);
+        res.cookie('refreshToken', tokens.refreshToken, {
+            httpOnly: true,
+            secure: process.env.NODE_ENV === 'production',
+            sameSite: 'strict',
+            maxAge: 30 * 24 * 60 * 60 * 1000,
+        });
+        res.cookie('ventsafe-token', tokens.token, {
+            httpOnly: false,
+            secure: process.env.NODE_ENV === 'production',
+            sameSite: 'lax',
+            maxAge: 30 * 24 * 60 * 60 * 1000,
         });
         logger_1.default.debug('Access token refreshed', { userId: user.id });
-        return sendSuccess(res, { token: newAccessToken }, 'Token refreshed');
+        return sendSuccess(res, { token: tokens.token }, 'Token refreshed');
     }
     catch (error) {
         next(error);
@@ -206,6 +221,58 @@ async function logoutAll(req, res, next) {
         await clearCurrentSessionAuth(req, res);
         logger_1.default.info('User logged out from all devices', { userId: req.user.userId });
         return sendSuccess(res, null, 'Logged out from all devices');
+    }
+    catch (error) {
+        next(error);
+    }
+}
+// ─── GET /auth/sessions ───────────────────────────────────────────────────────
+async function getSessions(req, res, next) {
+    try {
+        if (!req.user?.userId) {
+            throw new types_1.AppError('Not authenticated.', 401, 'UNAUTHENTICATED');
+        }
+        const currentRefreshToken = req.cookies?.refreshToken;
+        const sessions = await (0, jwt_1.getActiveUserSessions)(req.user.userId, req.user.sessionId, currentRefreshToken);
+        return sendSuccess(res, { sessions });
+    }
+    catch (error) {
+        next(error);
+    }
+}
+// ─── DELETE /auth/sessions/:sessionId ─────────────────────────────────────────
+async function revokeSession(req, res, next) {
+    try {
+        if (!req.user?.userId) {
+            throw new types_1.AppError('Not authenticated.', 401, 'UNAUTHENTICATED');
+        }
+        const { sessionId } = req.params;
+        const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if (!sessionId || !uuidRegex.test(sessionId)) {
+            throw new types_1.AppError('Invalid session ID.', 400, 'INVALID_SESSION_ID');
+        }
+        const currentRefreshToken = req.cookies?.refreshToken;
+        const sessionsBefore = await (0, jwt_1.getActiveUserSessions)(req.user.userId, req.user.sessionId, currentRefreshToken);
+        const targetSession = sessionsBefore.find((s) => s.id === sessionId);
+        if (!targetSession) {
+            throw new types_1.AppError('Device session not found or already logged out.', 404, 'SESSION_NOT_FOUND');
+        }
+        const revoked = await (0, jwt_1.revokeUserSessionById)(req.user.userId, sessionId);
+        if (!revoked) {
+            throw new types_1.AppError('Device session not found or already logged out.', 404, 'SESSION_NOT_FOUND');
+        }
+        const revokedCurrentSession = targetSession.isCurrent;
+        if (revokedCurrentSession) {
+            await clearCurrentSessionAuth(req, res);
+        }
+        logger_1.default.info('User revoked specific device session', {
+            userId: req.user.userId,
+            sessionId,
+            revokedCurrentSession,
+        });
+        return sendSuccess(res, { revokedCurrentSession }, revokedCurrentSession
+            ? 'Logged out from current device.'
+            : 'Device logged out successfully.');
     }
     catch (error) {
         next(error);

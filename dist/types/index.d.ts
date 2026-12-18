@@ -82,6 +82,7 @@ export interface JWTPayload {
     anonymousId: string;
     role: string;
     tokenVersion?: number;
+    sessionId?: string;
     iat?: number;
     exp?: number;
 }

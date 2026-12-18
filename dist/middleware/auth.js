@@ -41,13 +41,26 @@ async function authenticate(req, res, next) {
             }
             throw new types_1.AppError("Invalid token.", 401, "INVALID_TOKEN");
         }
-        // Verify user is still active and session hasn't been globally revoked
-        const userState = await (0, database_1.queryOne)(`SELECT is_active, COALESCE(token_version, 0) AS token_version FROM users WHERE id = $1`, [payload.userId]);
+        // Verify user is still active and session hasn't been globally or individually revoked
+        const userState = await (0, database_1.queryOne)(`SELECT u.is_active,
+              COALESCE(u.token_version, 0) AS token_version,
+              rt.is_revoked AS session_revoked,
+              rt.expires_at AS session_expires_at
+       FROM users u
+       LEFT JOIN refresh_tokens rt
+         ON rt.id = $2::uuid AND rt.user_id = u.id
+       WHERE u.id = $1`, [payload.userId, payload.sessionId ?? null]);
         if (!userState || !userState.is_active) {
             throw new types_1.AppError("Account is inactive or has been deleted.", 401, "TOKEN_REVOKED");
         }
         if ((payload.tokenVersion ?? 0) < userState.token_version) {
             throw new types_1.AppError("Session has been logged out from all devices. Please log in again.", 401, "TOKEN_REVOKED");
+        }
+        if (payload.sessionId &&
+            (userState.session_revoked !== false ||
+                !userState.session_expires_at ||
+                new Date(userState.session_expires_at) <= new Date())) {
+            throw new types_1.AppError("This device session has been logged out. Please log in again.", 401, "TOKEN_REVOKED");
         }
         // Attach user info to request
         req.user = payload;
