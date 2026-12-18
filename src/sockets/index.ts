@@ -99,6 +99,7 @@ export function initSockets(server: HttpServer): void {
 
     // Mark online in DB and Redis
     await markUserOnline(userId, socket.id);
+    io.emit("user_presence", { userId, is_online: true });
 
     // Join a personal room to receive direct messages easily
     socket.join(`user:${userId}`);
@@ -199,6 +200,10 @@ export function initSockets(server: HttpServer): void {
     socket.on("disconnect", async () => {
       logger.debug(`Socket disconnected: ${userId} (${socket.id})`);
       await markUserOffline(userId, socket.id);
+      const remaining = await io.in(`user:${userId}`).fetchSockets();
+      if (remaining.length === 0) {
+        io.emit("user_presence", { userId, is_online: false });
+      }
     });
   });
 

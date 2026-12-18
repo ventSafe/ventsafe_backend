@@ -90,6 +90,7 @@ function initSockets(server) {
         logger_1.default.debug(`Socket connected: ${userId} (${socket.id})`);
         // Mark online in DB and Redis
         await (0, presence_1.markUserOnline)(userId, socket.id);
+        exports.io.emit("user_presence", { userId, is_online: true });
         // Join a personal room to receive direct messages easily
         socket.join(`user:${userId}`);
         // Mark any queued offline messages for this user as delivered now that they connected
@@ -170,6 +171,10 @@ function initSockets(server) {
         socket.on("disconnect", async () => {
             logger_1.default.debug(`Socket disconnected: ${userId} (${socket.id})`);
             await (0, presence_1.markUserOffline)(userId, socket.id);
+            const remaining = await exports.io.in(`user:${userId}`).fetchSockets();
+            if (remaining.length === 0) {
+                exports.io.emit("user_presence", { userId, is_online: false });
+            }
         });
     });
     logger_1.default.info("Socket.IO server initialized");
