@@ -601,6 +601,13 @@ export async function reportComment(
       "REASON_TOO_SHORT",
     );
   }
+  const existing = await queryOne<{ id: string }>(
+    `SELECT id FROM comments WHERE id = $1`,
+    [commentId],
+  );
+  if (!existing) {
+    throw new AppError("Comment not found.", 404, "COMMENT_NOT_FOUND");
+  }
   await query(
     `INSERT INTO comment_reports (comment_id, reporter_id, reason)
      VALUES ($1, $2, $3)

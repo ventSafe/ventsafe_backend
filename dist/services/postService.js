@@ -414,6 +414,10 @@ async function reportComment(commentId, reporterId, reason) {
     if (!reason || reason.trim().length < 5) {
         throw new types_1.AppError("Please provide a reason (at least 5 characters).", 400, "REASON_TOO_SHORT");
     }
+    const existing = await (0, database_1.queryOne)(`SELECT id FROM comments WHERE id = $1`, [commentId]);
+    if (!existing) {
+        throw new types_1.AppError("Comment not found.", 404, "COMMENT_NOT_FOUND");
+    }
     await (0, database_1.query)(`INSERT INTO comment_reports (comment_id, reporter_id, reason)
      VALUES ($1, $2, $3)
      ON CONFLICT (comment_id, reporter_id) DO UPDATE SET reason = EXCLUDED.reason, status = 'pending'`, [commentId, reporterId, reason.trim()]);
