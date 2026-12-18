@@ -308,7 +308,7 @@ export async function reportResource(
   await query(
     `INSERT INTO resource_reports (resource_id, reporter_id, reason)
      VALUES ($1, $2, $3)
-     ON CONFLICT (resource_id, reporter_id) DO UPDATE SET reason = EXCLUDED.reason`,
+     ON CONFLICT (resource_id, reporter_id) DO UPDATE SET reason = EXCLUDED.reason, status = 'pending'`,
     [resourceId, reporterId, reason.trim()],
   );
 }

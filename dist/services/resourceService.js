@@ -221,7 +221,7 @@ async function reactToResource(resourceId, userId, reaction) {
 async function reportResource(resourceId, reporterId, reason) {
     await (0, database_1.query)(`INSERT INTO resource_reports (resource_id, reporter_id, reason)
      VALUES ($1, $2, $3)
-     ON CONFLICT (resource_id, reporter_id) DO UPDATE SET reason = EXCLUDED.reason`, [resourceId, reporterId, reason.trim()]);
+     ON CONFLICT (resource_id, reporter_id) DO UPDATE SET reason = EXCLUDED.reason, status = 'pending'`, [resourceId, reporterId, reason.trim()]);
 }
 // ─── Get Resource Views (counsellor only, own articles) ───────────────────────
 async function getResourceViewers(resourceId, authorId) {

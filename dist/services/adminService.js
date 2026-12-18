@@ -20,6 +20,8 @@ exports.rejectApplication = rejectApplication;
 exports.getUsers = getUsers;
 exports.setUserActiveStatus = setUserActiveStatus;
 exports.getAuthLogs = getAuthLogs;
+exports.getModerationQueue = getModerationQueue;
+exports.moderateReport = moderateReport;
 const bcryptjs_1 = __importDefault(require("bcryptjs"));
 const database_1 = require("../config/database");
 const types_1 = require("../types");
@@ -370,5 +372,261 @@ async function getAuthLogs(filters) {
             last24hCount: parseInt(s.last_24h_count, 10),
         },
     };
+}
+const REPORT_TABLE_MAP = {
+    post: { reportTable: "post_reports", targetTable: "posts", targetFk: "post_id", hasFlagged: true },
+    comment: { reportTable: "comment_reports", targetTable: "comments", targetFk: "comment_id", hasFlagged: true },
+    resource: { reportTable: "resource_reports", targetTable: "resources", targetFk: "resource_id", hasFlagged: false },
+    chat: { reportTable: "chat_reports", targetTable: "chat_sessions", targetFk: "session_id", hasFlagged: false },
+};
+const MODERATION_UNION_SQL = `
+  SELECT
+    pr.id,
+    'post'::text AS type,
+    pr.post_id AS target_id,
+    pr.reason,
+    pr.status,
+    pr.admin_note,
+    pr.created_at,
+    pr.reviewed_at,
+    ra.username AS reviewed_by_name,
+    pr.reporter_id,
+    rep.anonymous_name AS reporter_name,
+    p.user_id AS target_author_id,
+    auth.anonymous_name AS target_author_name,
+    auth.is_active AS target_author_active,
+    LEFT(p.content, 280) AS content_preview,
+    NULL::text AS target_title,
+    p.category,
+    p.is_flagged,
+    NULL::text AS session_status
+  FROM post_reports pr
+  JOIN posts p ON p.id = pr.post_id
+  JOIN users rep ON rep.id = pr.reporter_id
+  JOIN users auth ON auth.id = p.user_id
+  LEFT JOIN admins ra ON ra.id = pr.reviewed_by
+
+  UNION ALL
+
+  SELECT
+    cr.id,
+    'comment'::text AS type,
+    cr.comment_id AS target_id,
+    cr.reason,
+    cr.status,
+    cr.admin_note,
+    cr.created_at,
+    cr.reviewed_at,
+    ra.username AS reviewed_by_name,
+    cr.reporter_id,
+    rep.anonymous_name AS reporter_name,
+    c.author_id AS target_author_id,
+    auth.anonymous_name AS target_author_name,
+    auth.is_active AS target_author_active,
+    LEFT(c.content, 280) AS content_preview,
+    NULL::text AS target_title,
+    NULL::text AS category,
+    c.is_flagged,
+    NULL::text AS session_status
+  FROM comment_reports cr
+  JOIN comments c ON c.id = cr.comment_id
+  JOIN users rep ON rep.id = cr.reporter_id
+  JOIN users auth ON auth.id = c.author_id
+  LEFT JOIN admins ra ON ra.id = cr.reviewed_by
+
+  UNION ALL
+
+  SELECT
+    rr.id,
+    'resource'::text AS type,
+    rr.resource_id AS target_id,
+    rr.reason,
+    rr.status,
+    rr.admin_note,
+    rr.created_at,
+    rr.reviewed_at,
+    ra.username AS reviewed_by_name,
+    rr.reporter_id,
+    rep.anonymous_name AS reporter_name,
+    r.author_id AS target_author_id,
+    auth.anonymous_name AS target_author_name,
+    auth.is_active AS target_author_active,
+    LEFT(COALESCE(r.excerpt, r.content), 280) AS content_preview,
+    r.title AS target_title,
+    r.category,
+    FALSE AS is_flagged,
+    NULL::text AS session_status
+  FROM resource_reports rr
+  JOIN resources r ON r.id = rr.resource_id
+  JOIN users rep ON rep.id = rr.reporter_id
+  JOIN users auth ON auth.id = r.author_id
+  LEFT JOIN admins ra ON ra.id = rr.reviewed_by
+
+  UNION ALL
+
+  SELECT
+    chr.id,
+    'chat'::text AS type,
+    chr.session_id AS target_id,
+    chr.reason,
+    chr.status,
+    chr.admin_note,
+    chr.created_at,
+    chr.reviewed_at,
+    ra.username AS reviewed_by_name,
+    chr.reporter_id,
+    rep.anonymous_name AS reporter_name,
+    CASE WHEN cs.student_id = chr.reporter_id THEN cs.counsellor_id ELSE cs.student_id END AS target_author_id,
+    other_u.anonymous_name AS target_author_name,
+    other_u.is_active AS target_author_active,
+    'E2EE encrypted chat session (message contents remain private)'::text AS content_preview,
+    NULL::text AS target_title,
+    'chat_session'::text AS category,
+    FALSE AS is_flagged,
+    cs.status AS session_status
+  FROM chat_reports chr
+  JOIN chat_sessions cs ON cs.id = chr.session_id
+  JOIN users rep ON rep.id = chr.reporter_id
+  JOIN users other_u ON other_u.id = (CASE WHEN cs.student_id = chr.reporter_id THEN cs.counsellor_id ELSE cs.student_id END)
+  LEFT JOIN admins ra ON ra.id = chr.reviewed_by
+`;
+async function getModerationQueue(filters) {
+    const { type = "all", status = "all", search = "", page = 1, limit = 25 } = filters;
+    const safeLimit = Math.min(Math.max(limit, 1), 100);
+    const safePage = Math.max(page, 1);
+    const offset = (safePage - 1) * safeLimit;
+    const conditions = [];
+    const params = [];
+    let idx = 0;
+    if (type && type !== "all") {
+        idx++;
+        conditions.push(`m.type = $${idx}`);
+        params.push(type);
+    }
+    if (status && status !== "all") {
+        idx++;
+        conditions.push(`m.status = $${idx}`);
+        params.push(status);
+    }
+    if (search && search.trim()) {
+        idx++;
+        conditions.push(`(m.reason ILIKE $${idx} OR COALESCE(m.content_preview, '') ILIKE $${idx} OR COALESCE(m.target_title, '') ILIKE $${idx} OR COALESCE(m.reporter_name, '') ILIKE $${idx} OR COALESCE(m.target_author_name, '') ILIKE $${idx})`);
+        params.push(`%${search.trim()}%`);
+    }
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+    const [countRows, summaryRows, reports] = await Promise.all([
+        (0, database_1.query)(`SELECT COUNT(*)::text AS count FROM (${MODERATION_UNION_SQL}) m ${where}`, params),
+        (0, database_1.query)(`SELECT
+         COUNT(*) FILTER (WHERE status = 'pending')::text AS total_pending,
+         COUNT(*) FILTER (WHERE status = 'pending' AND type = 'post')::text AS post_pending,
+         COUNT(*) FILTER (WHERE status = 'pending' AND type = 'comment')::text AS comment_pending,
+         COUNT(*) FILTER (WHERE status = 'pending' AND type = 'resource')::text AS resource_pending,
+         COUNT(*) FILTER (WHERE status = 'pending' AND type = 'chat')::text AS chat_pending,
+         COUNT(*) FILTER (WHERE is_flagged = TRUE)::text AS flagged_count
+       FROM (${MODERATION_UNION_SQL}) s`, []),
+        (0, database_1.query)(`SELECT * FROM (${MODERATION_UNION_SQL}) m
+       ${where}
+       ORDER BY (CASE WHEN m.status = 'pending' THEN 0 ELSE 1 END), m.created_at DESC
+       LIMIT $${idx + 1} OFFSET $${idx + 2}`, [...params, safeLimit, offset]),
+    ]);
+    const s = summaryRows[0];
+    return {
+        reports,
+        total: parseInt(countRows[0]?.count ?? "0", 10),
+        summary: {
+            totalPending: parseInt(s?.total_pending ?? "0", 10),
+            postPending: parseInt(s?.post_pending ?? "0", 10),
+            commentPending: parseInt(s?.comment_pending ?? "0", 10),
+            resourcePending: parseInt(s?.resource_pending ?? "0", 10),
+            chatPending: parseInt(s?.chat_pending ?? "0", 10),
+            flaggedCount: parseInt(s?.flagged_count ?? "0", 10),
+        },
+    };
+}
+async function moderateReport(params) {
+    const { type, reportId, action, adminId, isSuperAdmin, adminNote } = params;
+    const meta = REPORT_TABLE_MAP[type];
+    if (!meta) {
+        throw new types_1.AppError("Invalid report type.", 400, "INVALID_REPORT_TYPE");
+    }
+    const rows = (await (0, database_1.query)(`SELECT id, ${meta.targetFk} AS target_id, reporter_id FROM ${meta.reportTable} WHERE id = $1`, [reportId]));
+    if (rows.length === 0) {
+        throw new types_1.AppError("Report not found.", 404, "REPORT_NOT_FOUND");
+    }
+    const report = rows[0];
+    const note = adminNote?.trim() || null;
+    if (action === "dismiss") {
+        await (0, database_1.query)(`UPDATE ${meta.reportTable}
+       SET status = 'dismissed', admin_note = COALESCE($1, admin_note), reviewed_by = $2, reviewed_at = NOW()
+       WHERE id = $3`, [note, adminId, reportId]);
+        if (meta.hasFlagged) {
+            await (0, database_1.query)(`UPDATE ${meta.targetTable}
+         SET is_flagged = EXISTS (
+           SELECT 1 FROM ${meta.reportTable} WHERE ${meta.targetFk} = $1 AND status = 'pending'
+         )
+         WHERE id = $1`, [report.target_id]);
+        }
+        return { message: "Report dismissed and flag cleared." };
+    }
+    if (action === "resolve") {
+        await (0, database_1.query)(`UPDATE ${meta.reportTable}
+       SET status = 'resolved', admin_note = COALESCE($1, admin_note), reviewed_by = $2, reviewed_at = NOW()
+       WHERE id = $3`, [note, adminId, reportId]);
+        return { message: "Report marked as resolved." };
+    }
+    if (action === "remove_content") {
+        if (type === "chat") {
+            throw new types_1.AppError("Use block_chat for chat reports.", 400, "INVALID_ACTION");
+        }
+        await (0, database_1.query)(`DELETE FROM ${meta.targetTable} WHERE id = $1`, [report.target_id]);
+        logger_1.default.warn("Admin removed reported content", { type, targetId: report.target_id, adminId });
+        return { message: `Reported ${type} removed.` };
+    }
+    if (action === "block_chat") {
+        if (type !== "chat") {
+            throw new types_1.AppError("block_chat only applies to chat reports.", 400, "INVALID_ACTION");
+        }
+        await (0, database_1.query)(`UPDATE chat_sessions SET status = 'blocked', updated_at = NOW() WHERE id = $1`, [
+            report.target_id,
+        ]);
+        await (0, database_1.query)(`UPDATE chat_reports
+       SET status = 'resolved', admin_note = COALESCE($1, admin_note), reviewed_by = $2, reviewed_at = NOW()
+       WHERE session_id = $3 AND status = 'pending'`, [note || "Chat session blocked by moderator", adminId, report.target_id]);
+        logger_1.default.warn("Admin blocked reported chat session", { sessionId: report.target_id, adminId });
+        return { message: "Chat session blocked and report resolved." };
+    }
+    if (action === "deactivate_user") {
+        if (!isSuperAdmin) {
+            throw new types_1.AppError("Super admin access required to deactivate users.", 403, "NOT_SUPER_ADMIN");
+        }
+        let targetUserId = null;
+        if (type === "post") {
+            const r = (await (0, database_1.query)(`SELECT user_id FROM posts WHERE id = $1`, [report.target_id]));
+            targetUserId = r[0]?.user_id ?? null;
+        }
+        else if (type === "comment") {
+            const r = (await (0, database_1.query)(`SELECT author_id FROM comments WHERE id = $1`, [report.target_id]));
+            targetUserId = r[0]?.author_id ?? null;
+        }
+        else if (type === "resource") {
+            const r = (await (0, database_1.query)(`SELECT author_id FROM resources WHERE id = $1`, [report.target_id]));
+            targetUserId = r[0]?.author_id ?? null;
+        }
+        else if (type === "chat") {
+            const r = (await (0, database_1.query)(`SELECT student_id, counsellor_id FROM chat_sessions WHERE id = $1`, [report.target_id]));
+            if (r[0]) {
+                targetUserId = r[0].student_id === report.reporter_id ? r[0].counsellor_id : r[0].student_id;
+            }
+        }
+        if (!targetUserId) {
+            throw new types_1.AppError("Target user not found.", 404, "USER_NOT_FOUND");
+        }
+        await setUserActiveStatus(targetUserId, false, adminId);
+        await (0, database_1.query)(`UPDATE ${meta.reportTable}
+       SET status = 'resolved', admin_note = COALESCE($1, admin_note), reviewed_by = $2, reviewed_at = NOW()
+       WHERE id = $3`, [note || "Reported user deactivated", adminId, reportId]);
+        return { message: "Reported user deactivated and report resolved." };
+    }
+    throw new types_1.AppError("Unsupported moderation action.", 400, "INVALID_ACTION");
 }
 //# sourceMappingURL=adminService.js.map

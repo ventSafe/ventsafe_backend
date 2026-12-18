@@ -311,7 +311,7 @@ async function reportPost(postId, reporterId, reason) {
     }
     await (0, database_1.query)(`INSERT INTO post_reports (post_id, reporter_id, reason)
      VALUES ($1, $2, $3)
-     ON CONFLICT (post_id, reporter_id) DO UPDATE SET reason = EXCLUDED.reason`, [postId, reporterId, reason.trim()]);
+     ON CONFLICT (post_id, reporter_id) DO UPDATE SET reason = EXCLUDED.reason, status = 'pending'`, [postId, reporterId, reason.trim()]);
     // Flag the post if it has 3+ reports
     await (0, database_1.query)(`UPDATE posts SET is_flagged = TRUE
      WHERE id = $1
@@ -416,7 +416,8 @@ async function reportComment(commentId, reporterId, reason) {
     }
     await (0, database_1.query)(`INSERT INTO comment_reports (comment_id, reporter_id, reason)
      VALUES ($1, $2, $3)
-     ON CONFLICT (comment_id, reporter_id) DO UPDATE SET reason = EXCLUDED.reason`, [commentId, reporterId, reason.trim()]);
+     ON CONFLICT (comment_id, reporter_id) DO UPDATE SET reason = EXCLUDED.reason, status = 'pending'`, [commentId, reporterId, reason.trim()]);
+    await (0, database_1.query)(`UPDATE comments SET is_flagged = TRUE WHERE id = $1`, [commentId]);
 }
 // ─── Online Counsellors ───────────────────────────────────────────────────────
 async function getOnlineCounsellors(viewerUserId, limit = 10) {

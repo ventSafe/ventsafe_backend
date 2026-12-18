@@ -673,6 +673,28 @@ const migrations = [
   `CREATE TRIGGER update_counsellor_notes_updated_at
    BEFORE UPDATE ON counsellor_notes
    FOR EACH ROW EXECUTE FUNCTION update_updated_at_column()`,
+
+  // Moderation status/audit columns across all report tables
+  `ALTER TABLE post_reports ADD COLUMN IF NOT EXISTS status VARCHAR(20) NOT NULL DEFAULT 'pending'`,
+  `ALTER TABLE post_reports ADD COLUMN IF NOT EXISTS admin_note TEXT`,
+  `ALTER TABLE post_reports ADD COLUMN IF NOT EXISTS reviewed_by UUID REFERENCES admins(id) ON DELETE SET NULL`,
+  `ALTER TABLE post_reports ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ`,
+
+  `ALTER TABLE comment_reports ADD COLUMN IF NOT EXISTS status VARCHAR(20) NOT NULL DEFAULT 'pending'`,
+  `ALTER TABLE comment_reports ADD COLUMN IF NOT EXISTS admin_note TEXT`,
+  `ALTER TABLE comment_reports ADD COLUMN IF NOT EXISTS reviewed_by UUID REFERENCES admins(id) ON DELETE SET NULL`,
+  `ALTER TABLE comment_reports ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ`,
+
+  `ALTER TABLE resource_reports ADD COLUMN IF NOT EXISTS status VARCHAR(20) NOT NULL DEFAULT 'pending'`,
+  `ALTER TABLE resource_reports ADD COLUMN IF NOT EXISTS admin_note TEXT`,
+  `ALTER TABLE resource_reports ADD COLUMN IF NOT EXISTS reviewed_by UUID REFERENCES admins(id) ON DELETE SET NULL`,
+  `ALTER TABLE resource_reports ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ`,
+
+  `ALTER TABLE chat_reports ADD COLUMN IF NOT EXISTS admin_note TEXT`,
+  `ALTER TABLE chat_reports ADD COLUMN IF NOT EXISTS reviewed_by UUID REFERENCES admins(id) ON DELETE SET NULL`,
+  `ALTER TABLE chat_reports ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ`,
+  `ALTER TABLE chat_reports DROP CONSTRAINT IF EXISTS chat_reports_status_check`,
+  `ALTER TABLE chat_reports ADD CONSTRAINT chat_reports_status_check CHECK (status IN ('pending', 'reviewed', 'resolved', 'dismissed'))`,
 ];
 
 

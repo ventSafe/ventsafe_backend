@@ -88,4 +88,55 @@ export declare function getAuthLogs(filters: {
         last24hCount: number;
     };
 }>;
+export type ModerationReportType = "post" | "comment" | "resource" | "chat";
+export type ModerationStatus = "pending" | "reviewed" | "resolved" | "dismissed";
+export interface ModerationReportItem {
+    id: string;
+    type: ModerationReportType;
+    target_id: string;
+    reason: string;
+    status: ModerationStatus;
+    admin_note: string | null;
+    created_at: Date;
+    reviewed_at: Date | null;
+    reviewed_by_name: string | null;
+    reporter_id: string;
+    reporter_name: string;
+    target_author_id: string | null;
+    target_author_name: string | null;
+    target_author_active: boolean | null;
+    content_preview: string | null;
+    target_title: string | null;
+    category: string | null;
+    is_flagged: boolean;
+    session_status: string | null;
+}
+export declare function getModerationQueue(filters: {
+    type?: string;
+    status?: string;
+    search?: string;
+    page?: number;
+    limit?: number;
+}): Promise<{
+    reports: ModerationReportItem[];
+    total: number;
+    summary: {
+        totalPending: number;
+        postPending: number;
+        commentPending: number;
+        resourcePending: number;
+        chatPending: number;
+        flaggedCount: number;
+    };
+}>;
+export declare function moderateReport(params: {
+    type: ModerationReportType;
+    reportId: string;
+    action: "dismiss" | "resolve" | "remove_content" | "block_chat" | "deactivate_user";
+    adminId: string;
+    isSuperAdmin: boolean;
+    adminNote?: string;
+}): Promise<{
+    message: string;
+}>;
 //# sourceMappingURL=adminService.d.ts.map

@@ -18,6 +18,8 @@ import {
   deactivateUserHandler,
   activateUserHandler,
   listAuthLogsHandler,
+  listModerationHandler,
+  moderateReportHandler,
 } from "../controllers/adminController";
 
 const router = Router();
@@ -141,5 +143,13 @@ router.patch(
 
 // ─── Security & Auth Audit Logs ───────────────────────────────────────────────
 router.get("/logs", adminAuthenticate, listAuthLogsHandler);
+
+// ─── Moderation Center ────────────────────────────────────────────────────────
+router.get("/moderation", adminAuthenticate, listModerationHandler);
+router.post(
+  "/moderation/:type/:id/action",
+  adminAuthenticate,
+  moderateReportHandler,
+);
 
 export default router;

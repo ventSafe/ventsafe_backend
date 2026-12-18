@@ -19,6 +19,9 @@ import {
   getUsers,
   setUserActiveStatus,
   getAuthLogs,
+  getModerationQueue,
+  moderateReport,
+  type ModerationReportType,
 } from "../services/adminService";
 import logger from "../utils/logger";
 
@@ -425,6 +428,54 @@ export async function listAuthLogsHandler(
       limit: limit ? parseInt(limit as string, 10) : 30,
     });
     return sendSuccess(res, result);
+  } catch (error) {
+    next(error);
+  }
+}
+
+// ─── GET /api/admin/moderation ────────────────────────────────────────────────
+
+export async function listModerationHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const { type, status, search, page, limit } = req.query;
+    const result = await getModerationQueue({
+      type: type as string,
+      status: status as string,
+      search: search as string,
+      page: page ? parseInt(page as string, 10) : 1,
+      limit: limit ? parseInt(limit as string, 10) : 25,
+    });
+    return sendSuccess(res, result);
+  } catch (error) {
+    next(error);
+  }
+}
+
+// ─── POST /api/admin/moderation/:type/:id/action ──────────────────────────────
+
+export async function moderateReportHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const { type, id } = req.params;
+    const { action, adminNote } = req.body;
+    const { adminId, isSuperAdmin } = getAdmin(req);
+
+    const result = await moderateReport({
+      type: type as ModerationReportType,
+      reportId: id,
+      action,
+      adminId,
+      isSuperAdmin,
+      adminNote,
+    });
+    return sendSuccess(res, null, result.message);
   } catch (error) {
     next(error);
   }

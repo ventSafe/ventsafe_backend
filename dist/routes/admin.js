@@ -78,5 +78,8 @@ router.patch("/users/:id/deactivate", adminAuthenticate, superAdminOnly, adminCo
 router.patch("/users/:id/activate", adminAuthenticate, superAdminOnly, adminController_1.activateUserHandler);
 // ─── Security & Auth Audit Logs ───────────────────────────────────────────────
 router.get("/logs", adminAuthenticate, adminController_1.listAuthLogsHandler);
+// ─── Moderation Center ────────────────────────────────────────────────────────
+router.get("/moderation", adminAuthenticate, adminController_1.listModerationHandler);
+router.post("/moderation/:type/:id/action", adminAuthenticate, adminController_1.moderateReportHandler);
 exports.default = router;
 //# sourceMappingURL=admin.js.map

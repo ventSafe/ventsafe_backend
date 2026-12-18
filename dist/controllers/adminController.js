@@ -19,6 +19,8 @@ exports.listUsersHandler = listUsersHandler;
 exports.deactivateUserHandler = deactivateUserHandler;
 exports.activateUserHandler = activateUserHandler;
 exports.listAuthLogsHandler = listAuthLogsHandler;
+exports.listModerationHandler = listModerationHandler;
+exports.moderateReportHandler = moderateReportHandler;
 exports.adminLogout = adminLogout;
 const bcryptjs_1 = __importDefault(require("bcryptjs"));
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
@@ -281,6 +283,43 @@ async function listAuthLogsHandler(req, res, next) {
             limit: limit ? parseInt(limit, 10) : 30,
         });
         return sendSuccess(res, result);
+    }
+    catch (error) {
+        next(error);
+    }
+}
+// ─── GET /api/admin/moderation ────────────────────────────────────────────────
+async function listModerationHandler(req, res, next) {
+    try {
+        const { type, status, search, page, limit } = req.query;
+        const result = await (0, adminService_1.getModerationQueue)({
+            type: type,
+            status: status,
+            search: search,
+            page: page ? parseInt(page, 10) : 1,
+            limit: limit ? parseInt(limit, 10) : 25,
+        });
+        return sendSuccess(res, result);
+    }
+    catch (error) {
+        next(error);
+    }
+}
+// ─── POST /api/admin/moderation/:type/:id/action ──────────────────────────────
+async function moderateReportHandler(req, res, next) {
+    try {
+        const { type, id } = req.params;
+        const { action, adminNote } = req.body;
+        const { adminId, isSuperAdmin } = getAdmin(req);
+        const result = await (0, adminService_1.moderateReport)({
+            type: type,
+            reportId: id,
+            action,
+            adminId,
+            isSuperAdmin,
+            adminNote,
+        });
+        return sendSuccess(res, null, result.message);
     }
     catch (error) {
         next(error);
