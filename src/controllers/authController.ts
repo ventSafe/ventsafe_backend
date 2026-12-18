@@ -189,6 +189,7 @@ export async function refreshToken(req: Request, res: Response, next: NextFuncti
       userId: user.id,
       anonymousId: user.anonymous_id,
       role: user.role,
+      tokenVersion: user.token_version ?? 0,
     });
 
     logger.debug('Access token refreshed', { userId: user.id });
@@ -199,50 +200,50 @@ export async function refreshToken(req: Request, res: Response, next: NextFuncti
   }
 }
 
+async function clearCurrentSessionAuth(req: Request, res: Response): Promise<void> {
+  const authHeader = req.headers.authorization;
+  const accessToken = authHeader?.startsWith('Bearer ')
+    ? authHeader.slice(7)
+    : req.cookies?.['ventsafe-token'] || null;
+
+  if (accessToken) {
+    try {
+      const decoded = verifyAccessToken(accessToken);
+      if (decoded.exp) {
+        await blacklistToken(accessToken, decoded.exp);
+      }
+    } catch {
+      // Token might already be invalid — still proceed with clearing cookies
+    }
+  }
+
+  res.clearCookie('refreshToken', {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+  });
+  res.clearCookie('ventsafe-token', {
+    httpOnly: false,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+  });
+}
+
 // ─── POST /auth/logout ────────────────────────────────────────────────────────
 
 export async function logout(req: Request, res: Response, next: NextFunction) {
   try {
-    const authHeader = req.headers.authorization;
-    const accessToken = authHeader?.startsWith('Bearer ')
-      ? authHeader.slice(7)
-      : null;
-
     const refreshTokenValue = req.cookies?.refreshToken || req.body?.refreshToken;
 
-    // Blacklist access token if present
-    if (accessToken) {
-      try {
-        const decoded = verifyAccessToken(accessToken);
-        if (decoded.exp) {
-          await blacklistToken(accessToken, decoded.exp);
-        }
-      } catch {
-        // Token might already be invalid — still proceed with logout
-      }
-    }
-
-    // Revoke refresh token
     if (refreshTokenValue) {
       await revokeRefreshToken(refreshTokenValue);
     }
 
-    // Mark user offline
     if (req.user?.userId) {
       await updateUserOnlineStatus(req.user.userId, false);
     }
 
-    // Clear cookies
-    res.clearCookie('refreshToken', {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-    });
-    res.clearCookie('ventsafe-token', {
-      httpOnly: false,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-    });
+    await clearCurrentSessionAuth(req, res);
 
     return sendSuccess(res, null, 'Logged out successfully');
   } catch (error) {
@@ -260,7 +261,9 @@ export async function logoutAll(req: Request, res: Response, next: NextFunction)
 
     await revokeAllUserTokens(req.user.userId);
     await updateUserOnlineStatus(req.user.userId, false);
-    res.clearCookie('refreshToken');
+    await clearCurrentSessionAuth(req, res);
+
+    logger.info('User logged out from all devices', { userId: req.user.userId });
 
     return sendSuccess(res, null, 'Logged out from all devices');
   } catch (error) {
@@ -323,9 +326,8 @@ export async function verifyKeys(req: Request, res: Response, next: NextFunction
 }
 
 // ─── DELETE /auth/account ─────────────────────────────────────────────────────
-// Called when a user regenerates their keys on the signup page.
-// Deletes their account so no orphaned records are left in the DB.
-// Only valid for accounts that have never set a PIN (i.e. still in signup flow).
+// Permanently deletes the authenticated user's account and cascades related
+// records (used both from Settings and when regenerating keys during signup).
 
 export async function deleteAccount(req: Request, res: Response, next: NextFunction) {
   try {
@@ -344,19 +346,9 @@ export async function deleteAccount(req: Request, res: Response, next: NextFunct
     await query('DELETE FROM auth_logs WHERE user_id = $1', [user.id]);
     await query('DELETE FROM users WHERE id = $1', [user.id]);
 
-    // Clear cookies
-    res.clearCookie('refreshToken', {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-    });
-    res.clearCookie('ventsafe-token', {
-      httpOnly: false,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-    });
+    await clearCurrentSessionAuth(req, res);
 
-    logger.info('User account deleted during signup regeneration', { userId: user.id });
+    logger.info('User account deleted permanently', { userId: user.id });
 
     return sendSuccess(res, null, 'Account deleted successfully.');
   } catch (error) {

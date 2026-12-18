@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import { verifyAccessToken, isTokenBlacklisted } from "../utils/jwt";
+import { queryOne } from "../config/database";
 import { AppError, JWTPayload } from "../types";
 import logger from "../utils/logger";
 
@@ -52,6 +53,26 @@ export async function authenticate(
         );
       }
       throw new AppError("Invalid token.", 401, "INVALID_TOKEN");
+    }
+
+    // Verify user is still active and session hasn't been globally revoked
+    const userState = await queryOne<{ is_active: boolean; token_version: number }>(
+      `SELECT is_active, COALESCE(token_version, 0) AS token_version FROM users WHERE id = $1`,
+      [payload.userId],
+    );
+    if (!userState || !userState.is_active) {
+      throw new AppError(
+        "Account is inactive or has been deleted.",
+        401,
+        "TOKEN_REVOKED",
+      );
+    }
+    if ((payload.tokenVersion ?? 0) < userState.token_version) {
+      throw new AppError(
+        "Session has been logged out from all devices. Please log in again.",
+        401,
+        "TOKEN_REVOKED",
+      );
     }
 
     // Attach user info to request

@@ -613,6 +613,8 @@ const migrations = [
     `ALTER TABLE chat_reports ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ`,
     `ALTER TABLE chat_reports DROP CONSTRAINT IF EXISTS chat_reports_status_check`,
     `ALTER TABLE chat_reports ADD CONSTRAINT chat_reports_status_check CHECK (status IN ('pending', 'reviewed', 'resolved', 'dismissed'))`,
+    // Token version counter for immediate access-token revocation across all devices
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0`,
 ];
 async function runMigrations() {
     logger_1.default.info('Running database migrations...');

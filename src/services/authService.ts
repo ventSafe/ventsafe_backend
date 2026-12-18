@@ -93,6 +93,7 @@ export async function signupService(
     userId: user.id,
     anonymousId: user.anonymous_id,
     role: user.role,
+    tokenVersion: user.token_version ?? 0,
   });
 
   // 7. Persist refresh token
@@ -213,6 +214,7 @@ export async function loginService(
     userId: user.id,
     anonymousId: user.anonymous_id,
     role: user.role,
+    tokenVersion: user.token_version ?? 0,
   });
 
   // 6. Persist refresh token

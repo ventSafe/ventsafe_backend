@@ -100,5 +100,6 @@ async function revokeRefreshToken(refreshToken) {
 }
 async function revokeAllUserTokens(userId) {
     await (0, database_1.query)(`UPDATE refresh_tokens SET is_revoked = TRUE WHERE user_id = $1`, [userId]);
+    await (0, database_1.query)(`UPDATE users SET token_version = COALESCE(token_version, 0) + 1, updated_at = NOW() WHERE id = $1`, [userId]);
 }
 //# sourceMappingURL=jwt.js.map

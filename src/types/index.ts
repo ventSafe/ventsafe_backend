@@ -14,6 +14,7 @@ export interface User {
   agreed_to_terms: boolean;
   is_active: boolean;
   is_online: boolean;
+  token_version?: number;
   last_seen?: Date;
   created_at: Date;
   updated_at: Date;
@@ -97,6 +98,7 @@ export interface JWTPayload {
   userId: string;
   anonymousId: string;
   role: string;
+  tokenVersion?: number;
   iat?: number;
   exp?: number;
 }

@@ -7,6 +7,7 @@ exports.authenticate = authenticate;
 exports.optionalAuthenticate = optionalAuthenticate;
 exports.requireRole = requireRole;
 const jwt_1 = require("../utils/jwt");
+const database_1 = require("../config/database");
 const types_1 = require("../types");
 const logger_1 = __importDefault(require("../utils/logger"));
 // ─── JWT Auth Middleware ───────────────────────────────────────────────────────
@@ -39,6 +40,14 @@ async function authenticate(req, res, next) {
                 throw new types_1.AppError("Token has expired. Please refresh your session.", 401, "TOKEN_EXPIRED");
             }
             throw new types_1.AppError("Invalid token.", 401, "INVALID_TOKEN");
+        }
+        // Verify user is still active and session hasn't been globally revoked
+        const userState = await (0, database_1.queryOne)(`SELECT is_active, COALESCE(token_version, 0) AS token_version FROM users WHERE id = $1`, [payload.userId]);
+        if (!userState || !userState.is_active) {
+            throw new types_1.AppError("Account is inactive or has been deleted.", 401, "TOKEN_REVOKED");
+        }
+        if ((payload.tokenVersion ?? 0) < userState.token_version) {
+            throw new types_1.AppError("Session has been logged out from all devices. Please log in again.", 401, "TOKEN_REVOKED");
         }
         // Attach user info to request
         req.user = payload;

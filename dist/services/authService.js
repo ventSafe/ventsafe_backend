@@ -59,6 +59,7 @@ async function signupService(data, ipAddress, userAgent) {
         userId: user.id,
         anonymousId: user.anonymous_id,
         role: user.role,
+        tokenVersion: user.token_version ?? 0,
     });
     // 7. Persist refresh token
     await (0, jwt_1.saveRefreshToken)(user.id, tokens.refreshToken, ipAddress, userAgent);
@@ -142,6 +143,7 @@ async function loginService(data, ipAddress, userAgent) {
         userId: user.id,
         anonymousId: user.anonymous_id,
         role: user.role,
+        tokenVersion: user.token_version ?? 0,
     });
     // 6. Persist refresh token
     await (0, jwt_1.saveRefreshToken)(user.id, tokens.refreshToken, ipAddress, userAgent);

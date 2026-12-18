@@ -135,4 +135,8 @@ export async function revokeAllUserTokens(userId: string): Promise<void> {
     `UPDATE refresh_tokens SET is_revoked = TRUE WHERE user_id = $1`,
     [userId],
   );
+  await query(
+    `UPDATE users SET token_version = COALESCE(token_version, 0) + 1, updated_at = NOW() WHERE id = $1`,
+    [userId],
+  );
 }
