@@ -10,7 +10,8 @@ import {
   saveCounselorNote,
   listCounselorNotes,
   updateSessionStatus,
-  markSessionMessagesRead
+  markSessionMessagesRead,
+  reportChatSession
 } from "../controllers/chatController";
 
 const router = Router();
@@ -22,6 +23,7 @@ router.use(authenticate);
 router.post("/sessions", initializeSession);
 router.get("/sessions", getActiveSessions);
 router.patch("/sessions/:sessionId/status", updateSessionStatus);
+router.post("/sessions/:sessionId/report", reportChatSession);
 
 // Message endpoints
 router.get("/sessions/:sessionId/messages", getChatHistory);

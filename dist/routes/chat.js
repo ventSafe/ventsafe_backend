@@ -10,6 +10,7 @@ router.use(auth_1.authenticate);
 router.post("/sessions", chatController_1.initializeSession);
 router.get("/sessions", chatController_1.getActiveSessions);
 router.patch("/sessions/:sessionId/status", chatController_1.updateSessionStatus);
+router.post("/sessions/:sessionId/report", chatController_1.reportChatSession);
 // Message endpoints
 router.get("/sessions/:sessionId/messages", chatController_1.getChatHistory);
 router.post("/sessions/:sessionId/messages", chatController_1.saveMessage);

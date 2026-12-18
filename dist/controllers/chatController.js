@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.markSessionMessagesRead = exports.updateSessionStatus = exports.listCounselorNotes = exports.saveCounselorNote = exports.getCounselorNote = exports.registerDeviceToken = exports.getActiveSessions = exports.saveMessage = exports.getChatHistory = exports.initializeSession = void 0;
+exports.reportChatSession = exports.markSessionMessagesRead = exports.updateSessionStatus = exports.listCounselorNotes = exports.saveCounselorNote = exports.getCounselorNote = exports.registerDeviceToken = exports.getActiveSessions = exports.saveMessage = exports.getChatHistory = exports.initializeSession = void 0;
 const database_1 = __importDefault(require("../config/database"));
 const logger_1 = __importDefault(require("../utils/logger"));
 const sockets_1 = require("../sockets");
@@ -250,36 +250,52 @@ const listCounselorNotes = async (req, res) => {
 };
 exports.listCounselorNotes = listCounselorNotes;
 /**
+ * Validates :sessionId and checks that the caller is either the student or counsellor in that session.
+ * Sends 4xx response and returns null on failure.
+ */
+async function resolveSessionParticipant(req, res) {
+    const { userId } = req.user;
+    const { sessionId } = req.params;
+    if (!UUID_REGEX.test(sessionId)) {
+        res.status(400).json({ error: "Invalid sessionId" });
+        return null;
+    }
+    const sessionRes = await database_1.default.query(`SELECT id, student_id, counsellor_id, status FROM chat_sessions WHERE id = $1`, [sessionId]);
+    if (sessionRes.rows.length === 0) {
+        res.status(404).json({ error: "Chat session not found" });
+        return null;
+    }
+    const session = sessionRes.rows[0];
+    if (session.student_id !== userId && session.counsellor_id !== userId) {
+        res.status(403).json({ error: "Not authorized for this session" });
+        return null;
+    }
+    return {
+        userId,
+        sessionId,
+        studentId: session.student_id,
+        counsellorId: session.counsellor_id,
+        otherUserId: session.student_id === userId ? session.counsellor_id : session.student_id,
+        status: session.status,
+    };
+}
+/**
  * Update a chat session status (active <-> archived)
  */
 const updateSessionStatus = async (req, res) => {
     try {
-        const { userId } = req.user;
-        const { sessionId } = req.params;
         const { status } = req.body;
-        if (!UUID_REGEX.test(sessionId)) {
-            res.status(400).json({ error: "Invalid sessionId" });
-            return;
-        }
         if (status !== "active" && status !== "archived") {
             res.status(400).json({ error: "status must be 'active' or 'archived'" });
             return;
         }
-        const sessionRes = await database_1.default.query(`SELECT id, student_id, counsellor_id, status FROM chat_sessions WHERE id = $1`, [sessionId]);
-        if (sessionRes.rows.length === 0) {
-            res.status(404).json({ error: "Chat session not found" });
+        const resolved = await resolveSessionParticipant(req, res);
+        if (!resolved)
             return;
-        }
-        const existing = sessionRes.rows[0];
-        if (existing.counsellor_id !== userId && existing.student_id !== userId) {
-            res.status(403).json({ error: "Not authorized to update this session" });
-            return;
-        }
-        const updatedRes = await database_1.default.query(`UPDATE chat_sessions SET status = $1, updated_at = NOW() WHERE id = $2 RETURNING id, status, updated_at`, [status, sessionId]);
-        const otherUserId = existing.counsellor_id === userId ? existing.student_id : existing.counsellor_id;
+        const updatedRes = await database_1.default.query(`UPDATE chat_sessions SET status = $1, updated_at = NOW() WHERE id = $2 RETURNING id, status, updated_at`, [status, resolved.sessionId]);
         if (sockets_1.io) {
-            sockets_1.io.to(`user:${otherUserId}`).emit("session_status_updated", {
-                session_id: sessionId,
+            sockets_1.io.to(`user:${resolved.otherUserId}`).emit("session_status_updated", {
+                session_id: resolved.sessionId,
                 status,
             });
         }
@@ -296,22 +312,9 @@ exports.updateSessionStatus = updateSessionStatus;
  */
 const markSessionMessagesRead = async (req, res) => {
     try {
-        const { userId } = req.user;
-        const { sessionId } = req.params;
-        if (!UUID_REGEX.test(sessionId)) {
-            res.status(400).json({ error: "Invalid sessionId" });
+        const resolved = await resolveSessionParticipant(req, res);
+        if (!resolved)
             return;
-        }
-        const sessionRes = await database_1.default.query(`SELECT student_id, counsellor_id FROM chat_sessions WHERE id = $1`, [sessionId]);
-        if (sessionRes.rows.length === 0) {
-            res.status(404).json({ error: "Chat session not found" });
-            return;
-        }
-        const session = sessionRes.rows[0];
-        if (session.student_id !== userId && session.counsellor_id !== userId) {
-            res.status(403).json({ error: "Not authorized for this session" });
-            return;
-        }
         const readAt = new Date().toISOString();
         const updateRes = await database_1.default.query(`UPDATE chat_messages
        SET read_at = COALESCE(read_at, $1::timestamptz),
@@ -319,12 +322,11 @@ const markSessionMessagesRead = async (req, res) => {
        WHERE session_id = $2
          AND sender_id != $3
          AND read_at IS NULL
-       RETURNING id`, [readAt, sessionId, userId]);
-        const otherUserId = session.student_id === userId ? session.counsellor_id : session.student_id;
+       RETURNING id`, [readAt, resolved.sessionId, resolved.userId]);
         if (updateRes.rows.length > 0 && sockets_1.io) {
-            sockets_1.io.to(`user:${otherUserId}`).emit("messages_read", {
-                session_id: sessionId,
-                readerId: userId,
+            sockets_1.io.to(`user:${resolved.otherUserId}`).emit("messages_read", {
+                session_id: resolved.sessionId,
+                readerId: resolved.userId,
                 read_at: readAt,
             });
         }
@@ -336,4 +338,46 @@ const markSessionMessagesRead = async (req, res) => {
     }
 };
 exports.markSessionMessagesRead = markSessionMessagesRead;
+/**
+ * Report a chat session for harassment, abuse, or safety concerns (chat_reports)
+ */
+const reportChatSession = async (req, res) => {
+    try {
+        const { reason } = req.body;
+        if (typeof reason !== "string" || reason.trim().length < 5) {
+            res.status(400).json({ error: "Please provide a reason (at least 5 characters)." });
+            return;
+        }
+        const resolved = await resolveSessionParticipant(req, res);
+        if (!resolved)
+            return;
+        const trimmedReason = reason.trim().slice(0, 1000);
+        // Avoid duplicate pending reports from the same participant on the same session
+        const existingPending = await database_1.default.query(`SELECT id FROM chat_reports
+       WHERE session_id = $1 AND reporter_id = $2 AND status = 'pending'
+       LIMIT 1`, [resolved.sessionId, resolved.userId]);
+        let report;
+        if (existingPending.rows.length > 0) {
+            const updated = await database_1.default.query(`UPDATE chat_reports SET reason = $1 WHERE id = $2 RETURNING id, session_id, reason, status, created_at`, [trimmedReason, existingPending.rows[0].id]);
+            report = updated.rows[0];
+        }
+        else {
+            const inserted = await database_1.default.query(`INSERT INTO chat_reports (session_id, reporter_id, reason)
+         VALUES ($1, $2, $3)
+         RETURNING id, session_id, reason, status, created_at`, [resolved.sessionId, resolved.userId, trimmedReason]);
+            report = inserted.rows[0];
+        }
+        logger_1.default.warn("Chat session reported", {
+            sessionId: resolved.sessionId,
+            reporterId: resolved.userId,
+            reportId: report.id,
+        });
+        res.status(201).json({ success: true, report });
+    }
+    catch (error) {
+        logger_1.default.error("Failed to report chat session", { error });
+        res.status(500).json({ error: "Internal server error" });
+    }
+};
+exports.reportChatSession = reportChatSession;
 //# sourceMappingURL=chatController.js.map

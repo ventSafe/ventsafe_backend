@@ -41,4 +41,8 @@ export declare const updateSessionStatus: (req: AuthRequest, res: Response) => P
  * Mark all unread incoming messages in a session as read and notify the sender
  */
 export declare const markSessionMessagesRead: (req: AuthRequest, res: Response) => Promise<void>;
+/**
+ * Report a chat session for harassment, abuse, or safety concerns (chat_reports)
+ */
+export declare const reportChatSession: (req: AuthRequest, res: Response) => Promise<void>;
 //# sourceMappingURL=chatController.d.ts.map
