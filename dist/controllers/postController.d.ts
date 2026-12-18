@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 export declare function createPostHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
 export declare function getFeedHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
+export declare function getPostByIdHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
 export declare function reactToPostHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
 export declare function repostHandler(req: Request, res: Response, next: NextFunction): Promise<void>;
 export declare function reportPostHandler(req: Request, res: Response, next: NextFunction): Promise<void>;

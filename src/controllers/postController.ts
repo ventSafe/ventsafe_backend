@@ -4,6 +4,7 @@ import type { PostCategory, FeedQueryParams } from "../types";
 import {
   createPost,
   getFeed,
+  getPostById,
   reactToPost,
   toggleRepost,
   reportPost,
@@ -72,6 +73,28 @@ export async function getFeedHandler(
     };
     const result = await getFeed(user.userId, user.role, params);
     sendSuccess(res, result);
+  } catch (err) {
+    next(err);
+  }
+}
+
+// ─── GET /api/posts/:id ───────────────────────────────────────────────────────
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function getPostByIdHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const user = requireUser(req);
+    if (!UUID_REGEX.test(req.params.id)) {
+      throw new AppError("Invalid post ID.", 400, "INVALID_POST_ID");
+    }
+    const post = await getPostById(req.params.id, user.userId, user.role);
+    sendSuccess(res, { post });
   } catch (err) {
     next(err);
   }

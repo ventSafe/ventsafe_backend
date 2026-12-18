@@ -6,6 +6,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.createPost = createPost;
 exports.deletePost = deletePost;
 exports.getFeed = getFeed;
+exports.getPostById = getPostById;
 exports.reactToPost = reactToPost;
 exports.toggleRepost = toggleRepost;
 exports.reportPost = reportPost;
@@ -55,8 +56,20 @@ function buildPrivacyFilter(viewerUserId, viewerRole) {
       )
     )`;
     }
-    // Students see: public posts + their own posts
-    return `(p.privacy = 'public' OR p.user_id = '${safeId}')`;
+    // Students see: public posts, all_students posts, following_students from followed counsellors, and their own posts
+    return `(
+    p.privacy = 'public'
+    OR p.privacy = 'all_students'
+    OR p.user_id = '${safeId}'
+    OR (
+      p.privacy = 'following_students'
+      AND EXISTS (
+        SELECT 1 FROM follows f
+        WHERE f.follower_id = '${safeId}'
+          AND f.following_id = p.user_id
+      )
+    )
+  )`;
 }
 // ─── Create Post ──────────────────────────────────────────────────────────────
 async function createPost(userId, payload) {
@@ -73,6 +86,13 @@ async function createPost(userId, payload) {
         "health_concerns",
         "career_anxiety",
         "loneliness",
+        "anxiety",
+        "depression",
+        "grief_and_loss",
+        "trauma",
+        "substance_use",
+        "self_harm",
+        "crisis_support",
         "counsellor_tip",
     ];
     if (!validCategories.includes(category)) {
@@ -82,6 +102,8 @@ async function createPost(userId, payload) {
         "private",
         "following_counsellors",
         "all_counsellors",
+        "following_students",
+        "all_students",
         "public",
     ];
     if (!validPrivacy.includes(privacy)) {
@@ -104,72 +126,54 @@ async function deletePost(postId, userId) {
     // Cascade deletes post_likes, post_dislikes, post_reposts, comments, post_reports
     await (0, database_1.query)(`DELETE FROM posts WHERE id = $1`, [postId]);
 }
-// ─── Get Feed ─────────────────────────────────────────────────────────────────
-async function getFeed(viewerUserId, viewerRole, params) {
-    const { page = 1, limit = 20, category, author_id } = params;
-    const offset = (page - 1) * limit;
-    const privacyFilter = buildPrivacyFilter(viewerUserId, viewerRole);
-    const categoryFilter = category ? `AND p.category = '${category}'` : "";
-    const safeAuthorId = author_id ? author_id.replace(/[^a-zA-Z0-9-]/g, "") : null;
-    const authorPostsFilter = safeAuthorId ? `AND p.user_id = '${safeAuthorId}'` : "";
-    const authorRepostsFilter = safeAuthorId ? `AND repost.user_id = '${safeAuthorId}'` : "";
-    // Count total feed items: original posts + reposts
-    const countRows = await (0, database_1.query)(`SELECT COUNT(*) FROM posts p WHERE ${privacyFilter} ${categoryFilter} ${authorPostsFilter}`, []);
-    const total = parseInt(countRows[0].count, 10);
-    // Feed = original posts and repost entries, sorted by creation (which is share-time for reposts)
-    const rows = await (0, database_1.query)(`SELECT
-       p.id,
-       COALESCE(origin.content, p.content) AS content,
-       COALESCE(origin.category, p.category) AS category,
-       COALESCE(origin.privacy, p.privacy) AS privacy,
-       COALESCE(origin.intensity_level, p.intensity_level) AS intensity_level,
-       COALESCE(origin.ai_risk_level, p.ai_risk_level) AS ai_risk_level,
-       COALESCE(origin.ai_mood, p.ai_mood) AS ai_mood,
-       p.comments_count,
-       p.likes_count,
-       p.dislikes_count,
-       p.reposts_count,
-       p.is_flagged,
-       p.created_at,
-       -- Original Author of the content
-       COALESCE(origin.user_id, p.user_id) AS author_id,
-       COALESCE(ou.anonymous_name, u.anonymous_name) AS author_name,
-       COALESCE(ou.role, u.role) AS author_role,
-       COALESCE(ocv.tier, cv.tier) AS author_tier,
-       -- Viewer specific state (targets the specific feed item ID)
-       EXISTS (
-         SELECT 1 FROM post_likes pl
-         WHERE pl.post_id = p.id AND pl.user_id = $1
-       )                    AS viewer_has_liked,
-       EXISTS (
-         SELECT 1 FROM post_dislikes pd
-         WHERE pd.post_id = p.id AND pd.user_id = $1
-       )                    AS viewer_has_disliked,
-       EXISTS (
-         SELECT 1 FROM posts pr
-         WHERE pr.reposted_from_id = COALESCE(p.reposted_from_id, p.id) AND pr.user_id = $1
-       )                    AS viewer_has_reposted,
-       -- Repost Context: if p.reposted_from_id is set, it's a repost.
-       -- In this new model, p is the "Repost" entry, and its author is the reposter.
-       CASE WHEN p.reposted_from_id IS NOT NULL THEN u.anonymous_name ELSE NULL END AS reposted_by_name,
-       CASE WHEN p.reposted_from_id IS NOT NULL THEN p.user_id ELSE NULL END AS reposted_by_id,
-       CASE WHEN p.reposted_from_id IS NOT NULL THEN p.created_at ELSE NULL END AS reposted_at,
-       -- Original author info if it's a repost
-       CASE WHEN p.reposted_from_id IS NOT NULL THEN ou.id ELSE p.user_id END AS original_author_id,
-       CASE WHEN p.reposted_from_id IS NOT NULL THEN ou.anonymous_name ELSE u.anonymous_name END AS original_author_name,
-       p.created_at         AS sort_time
-     FROM posts p
-     JOIN users u ON u.id = p.user_id
-     LEFT JOIN posts origin ON origin.id = p.reposted_from_id
-     LEFT JOIN users ou ON ou.id = origin.user_id
-     LEFT JOIN counsellor_verifications cv
-       ON cv.user_id = u.id AND cv.status = 'approved'
-     LEFT JOIN counsellor_verifications ocv
-       ON ocv.user_id = ou.id AND ocv.status = 'approved'
-     WHERE ${privacyFilter} ${categoryFilter} ${authorPostsFilter}
-     ORDER BY p.created_at DESC
-     LIMIT $2 OFFSET $3`, [viewerUserId, limit, offset]);
-    const posts = rows.map((r) => ({
+const POST_VIEW_SELECT = `
+  SELECT
+    p.id,
+    COALESCE(origin.content, p.content) AS content,
+    COALESCE(origin.category, p.category) AS category,
+    COALESCE(origin.privacy, p.privacy) AS privacy,
+    COALESCE(origin.intensity_level, p.intensity_level) AS intensity_level,
+    COALESCE(origin.ai_risk_level, p.ai_risk_level) AS ai_risk_level,
+    COALESCE(origin.ai_mood, p.ai_mood) AS ai_mood,
+    p.comments_count,
+    p.likes_count,
+    p.dislikes_count,
+    p.reposts_count,
+    p.is_flagged,
+    p.created_at,
+    COALESCE(origin.user_id, p.user_id) AS author_id,
+    COALESCE(ou.anonymous_name, u.anonymous_name) AS author_name,
+    COALESCE(ou.role, u.role) AS author_role,
+    COALESCE(ocv.tier, cv.tier) AS author_tier,
+    EXISTS (
+      SELECT 1 FROM post_likes pl
+      WHERE pl.post_id = p.id AND pl.user_id = $1
+    ) AS viewer_has_liked,
+    EXISTS (
+      SELECT 1 FROM post_dislikes pd
+      WHERE pd.post_id = p.id AND pd.user_id = $1
+    ) AS viewer_has_disliked,
+    EXISTS (
+      SELECT 1 FROM posts pr
+      WHERE pr.reposted_from_id = COALESCE(p.reposted_from_id, p.id) AND pr.user_id = $1
+    ) AS viewer_has_reposted,
+    CASE WHEN p.reposted_from_id IS NOT NULL THEN u.anonymous_name ELSE NULL END AS reposted_by_name,
+    CASE WHEN p.reposted_from_id IS NOT NULL THEN p.user_id ELSE NULL END AS reposted_by_id,
+    CASE WHEN p.reposted_from_id IS NOT NULL THEN p.created_at ELSE NULL END AS reposted_at,
+    CASE WHEN p.reposted_from_id IS NOT NULL THEN ou.id ELSE p.user_id END AS original_author_id,
+    CASE WHEN p.reposted_from_id IS NOT NULL THEN ou.anonymous_name ELSE u.anonymous_name END AS original_author_name,
+    p.created_at AS sort_time
+  FROM posts p
+  JOIN users u ON u.id = p.user_id
+  LEFT JOIN posts origin ON origin.id = p.reposted_from_id
+  LEFT JOIN users ou ON ou.id = origin.user_id
+  LEFT JOIN counsellor_verifications cv
+    ON cv.user_id = u.id AND cv.status = 'approved'
+  LEFT JOIN counsellor_verifications ocv
+    ON ocv.user_id = ou.id AND ocv.status = 'approved'
+`;
+function mapPostRow(r) {
+    return {
         id: r.id,
         content: r.content,
         category: r.category,
@@ -183,7 +187,6 @@ async function getFeed(viewerUserId, viewerRole, params) {
         reposts_count: r.reposts_count,
         is_flagged: r.is_flagged,
         created_at: new Date(r.created_at).toISOString(),
-        // ALWAYS use the record's true author (the reposter or original author)
         author_id: r.author_id,
         author_name: r.author_name,
         author_role: r.author_role,
@@ -191,7 +194,6 @@ async function getFeed(viewerUserId, viewerRole, params) {
         viewer_has_liked: Boolean(r.viewer_has_liked),
         viewer_has_disliked: Boolean(r.viewer_has_disliked),
         viewer_has_reposted: Boolean(r.viewer_has_reposted),
-        // If it's a repost, provide the original author context
         ...(r.reposted_by_name
             ? {
                 reposted_by_name: r.reposted_by_name,
@@ -199,13 +201,71 @@ async function getFeed(viewerUserId, viewerRole, params) {
                 reposted_at: r.reposted_at
                     ? new Date(r.reposted_at).toISOString()
                     : undefined,
-                // Also provide original source info specifically
                 original_author_id: r.original_author_id,
                 original_author_name: r.original_author_name,
             }
             : {}),
-    }));
+    };
+}
+// ─── Get Feed ─────────────────────────────────────────────────────────────────
+async function getFeed(viewerUserId, viewerRole, params) {
+    const { page = 1, limit = 20, category, author_id } = params;
+    const safePage = Number.isFinite(page) && page > 0 ? page : 1;
+    const safeLimit = Number.isFinite(limit) && limit > 0 ? Math.min(limit, 50) : 20;
+    const offset = (safePage - 1) * safeLimit;
+    const privacyFilter = buildPrivacyFilter(viewerUserId, viewerRole);
+    const whereClauses = [privacyFilter];
+    const filterValues = [];
+    if (category) {
+        filterValues.push(category);
+        whereClauses.push(`COALESCE(origin.category, p.category) = $${filterValues.length}`);
+    }
+    if (author_id) {
+        const safeAuthorId = author_id.replace(/[^a-zA-Z0-9-]/g, "");
+        if (safeAuthorId) {
+            filterValues.push(safeAuthorId);
+            whereClauses.push(`p.user_id = $${filterValues.length}`);
+        }
+    }
+    const countWhere = whereClauses.join(" AND ");
+    const countRows = await (0, database_1.query)(`SELECT COUNT(*)
+     FROM posts p
+     LEFT JOIN posts origin ON origin.id = p.reposted_from_id
+     WHERE ${countWhere}`, filterValues);
+    const total = parseInt(countRows[0].count, 10);
+    // Build parameterized query where $1 = viewerUserId, followed by filterValues, then limit & offset
+    const feedWhereClauses = [privacyFilter];
+    const feedValues = [viewerUserId];
+    if (category) {
+        feedValues.push(category);
+        feedWhereClauses.push(`COALESCE(origin.category, p.category) = $${feedValues.length}`);
+    }
+    if (author_id) {
+        const safeAuthorId = author_id.replace(/[^a-zA-Z0-9-]/g, "");
+        if (safeAuthorId) {
+            feedValues.push(safeAuthorId);
+            feedWhereClauses.push(`p.user_id = $${feedValues.length}`);
+        }
+    }
+    feedValues.push(safeLimit, offset);
+    const limitParam = `$${feedValues.length - 1}`;
+    const offsetParam = `$${feedValues.length}`;
+    const rows = await (0, database_1.query)(`${POST_VIEW_SELECT}
+     WHERE ${feedWhereClauses.join(" AND ")}
+     ORDER BY p.created_at DESC
+     LIMIT ${limitParam} OFFSET ${offsetParam}`, feedValues);
+    const posts = rows.map(mapPostRow);
     return { posts, total, hasMore: offset + posts.length < total };
+}
+// ─── Get Single Post ──────────────────────────────────────────────────────────
+async function getPostById(postId, viewerUserId, viewerRole) {
+    const privacyFilter = buildPrivacyFilter(viewerUserId, viewerRole);
+    const row = await (0, database_1.queryOne)(`${POST_VIEW_SELECT}
+     WHERE p.id = $2 AND ${privacyFilter}`, [viewerUserId, postId]);
+    if (!row) {
+        throw new types_1.AppError("Post not found.", 404, "POST_NOT_FOUND");
+    }
+    return mapPostRow(row);
 }
 // ─── React to Post (like / unlike / dislike / undislike) ──────────────────────
 //

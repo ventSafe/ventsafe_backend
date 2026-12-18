@@ -9,6 +9,7 @@ postsRouter.use(auth_1.authenticate);
 // ── Feed & posts ──────────────────────────────────────────────────────────
 postsRouter.get("/", postController_1.getFeedHandler); // GET  /api/posts
 postsRouter.post("/", postController_1.createPostHandler); // POST /api/posts
+postsRouter.get("/:id", postController_1.getPostByIdHandler); // GET /api/posts/:id
 postsRouter.put("/:id", postController_1.editPostHandler); // PUT /api/posts/:id
 postsRouter.delete("/:id", postController_1.deletePostHandler); // DELETE /api/posts/:id
 // ── Reactions ─────────────────────────────────────────────────────────────

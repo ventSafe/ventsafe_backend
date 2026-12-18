@@ -38,6 +38,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.createPostHandler = createPostHandler;
 exports.getFeedHandler = getFeedHandler;
+exports.getPostByIdHandler = getPostByIdHandler;
 exports.reactToPostHandler = reactToPostHandler;
 exports.repostHandler = repostHandler;
 exports.reportPostHandler = reportPostHandler;
@@ -93,6 +94,21 @@ async function getFeedHandler(req, res, next) {
         };
         const result = await (0, postService_1.getFeed)(user.userId, user.role, params);
         sendSuccess(res, result);
+    }
+    catch (err) {
+        next(err);
+    }
+}
+// ─── GET /api/posts/:id ───────────────────────────────────────────────────────
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+async function getPostByIdHandler(req, res, next) {
+    try {
+        const user = requireUser(req);
+        if (!UUID_REGEX.test(req.params.id)) {
+            throw new types_1.AppError("Invalid post ID.", 400, "INVALID_POST_ID");
+        }
+        const post = await (0, postService_1.getPostById)(req.params.id, user.userId, user.role);
+        sendSuccess(res, { post });
     }
     catch (err) {
         next(err);

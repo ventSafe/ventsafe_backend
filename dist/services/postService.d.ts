@@ -21,6 +21,7 @@ export declare function getFeed(viewerUserId: string, viewerRole: string, params
     total: number;
     hasMore: boolean;
 }>;
+export declare function getPostById(postId: string, viewerUserId: string, viewerRole: string): Promise<PostView>;
 export declare function reactToPost(postId: string, userId: string, reaction: "like" | "dislike"): Promise<PostReactionResult>;
 export declare function toggleRepost(postId: string, userId: string): Promise<RepostResult>;
 export declare function reportPost(postId: string, reporterId: string, reason: string): Promise<void>;

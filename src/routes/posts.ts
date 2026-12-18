@@ -3,6 +3,7 @@ import { authenticate } from "../middleware/auth";
 import {
   createPostHandler,
   getFeedHandler,
+  getPostByIdHandler,
   reactToPostHandler,
   repostHandler,
   reportPostHandler,
@@ -26,6 +27,7 @@ postsRouter.use(authenticate);
 // ── Feed & posts ──────────────────────────────────────────────────────────
 postsRouter.get("/", getFeedHandler); // GET  /api/posts
 postsRouter.post("/", createPostHandler); // POST /api/posts
+postsRouter.get("/:id", getPostByIdHandler); // GET /api/posts/:id
 postsRouter.put("/:id", editPostHandler); // PUT /api/posts/:id
 postsRouter.delete("/:id", deletePostHandler); // DELETE /api/posts/:id
 

@@ -698,6 +698,11 @@ const migrations = [
 
   // Token version counter for immediate access-token revocation across all devices
   `ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0`,
+
+  // Allow counsellor post privacy tiers (following_students, all_students)
+  `ALTER TABLE posts DROP CONSTRAINT IF EXISTS posts_privacy_check`,
+  `ALTER TABLE posts ADD CONSTRAINT posts_privacy_check
+     CHECK (privacy IN ('private', 'following_counsellors', 'all_counsellors', 'following_students', 'all_students', 'public'))`,
 ];
 
 

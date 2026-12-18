@@ -339,6 +339,8 @@ export type PostPrivacy =
   | 'private'
   | 'following_counsellors'
   | 'all_counsellors'
+  | 'following_students'
+  | 'all_students'
   | 'public';
 
 export type PostCategory =
@@ -350,6 +352,13 @@ export type PostCategory =
   | 'health_concerns'
   | 'career_anxiety'
   | 'loneliness'
+  | 'anxiety'
+  | 'depression'
+  | 'grief_and_loss'
+  | 'trauma'
+  | 'substance_use'
+  | 'self_harm'
+  | 'crisis_support'
   | 'counsellor_tip';
 
 export type AiRiskLevel = 'low' | 'moderate' | 'high' | 'critical';
