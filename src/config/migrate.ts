@@ -715,6 +715,9 @@ const migrations = [
     status     VARCHAR(20) NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'read', 'resolved')),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
+
+  // Drop legacy orphaned repost trigger function (post_reposts table was already dropped)
+  `DROP FUNCTION IF EXISTS sync_post_reposts_count() CASCADE`,
 ];
 
 

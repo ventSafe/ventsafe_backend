@@ -44,13 +44,14 @@ export async function getMoodHistory(
   userId: string,
   days = 14,
 ): Promise<MoodEntryView[]> {
+  const safeDays = Math.min(Math.max(Number.isFinite(days) ? Math.trunc(days) : 14, 1), 365);
   const rows = await query<MoodEntryView>(
     `SELECT id, mood, intensity_score, notes, created_at
      FROM mood_entries
      WHERE user_id = $1
-       AND created_at >= NOW() - INTERVAL '${days} days'
+       AND created_at >= NOW() - make_interval(days => $2)
      ORDER BY created_at ASC`,
-    [userId],
+    [userId, safeDays],
   );
   return rows.map((r) => ({ ...r, created_at: new Date(r.created_at).toISOString() }));
 }

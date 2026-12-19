@@ -3,10 +3,10 @@ import { Server as HttpServer } from "http";
 import { createAdapter } from "@socket.io/redis-adapter";
 import { getRedisClient, isRedisAvailable } from "../config/redis";
 import { pool } from "../config/database";
-import jwt from "jsonwebtoken";
 import logger from "../utils/logger";
 import { markUserOnline, markUserOffline } from "./presence";
 import { sendOfflineChatNotification } from "../services/firebase";
+import { verifyAccessToken, isTokenBlacklisted } from "../utils/jwt";
 
 export let io: SocketIOServer;
 
@@ -62,19 +62,25 @@ export function initSockets(server: HttpServer): void {
   }
 
   // Auth Middleware
-  io.use((socket, next) => {
-    // 1. Try to get token from handshake headers or cookies
-    // Usually sent as cookie "accessToken" or auth header
-    const cookieHeader = socket.handshake.headers.cookie;
-    let token = null;
-    
-    if (cookieHeader) {
-      const match = cookieHeader.match(/accessToken=([^;]+)/);
-      if (match) token = match[1];
-    }
-    
-    if (!token && socket.handshake.auth?.token) {
+  io.use(async (socket, next) => {
+    // 1. Try handshake auth token first, then cookies (ventsafe-token or legacy accessToken)
+    let token: string | null = null;
+    if (typeof socket.handshake.auth?.token === "string" && socket.handshake.auth.token) {
       token = socket.handshake.auth.token;
+    }
+
+    const cookieHeader = socket.handshake.headers.cookie;
+    if (!token && cookieHeader) {
+      const ventsafeMatch = cookieHeader.match(/(?:^|;\s*)ventsafe-token=([^;]+)/);
+      const legacyMatch = cookieHeader.match(/(?:^|;\s*)accessToken=([^;]+)/);
+      const raw = ventsafeMatch?.[1] || legacyMatch?.[1];
+      if (raw) {
+        try {
+          token = decodeURIComponent(raw);
+        } catch {
+          token = raw;
+        }
+      }
     }
 
     if (!token) {
@@ -82,14 +88,13 @@ export function initSockets(server: HttpServer): void {
     }
 
     try {
-      const decoded = jwt.verify(
-        token,
-        process.env.JWT_SECRET || "default_secret"
-      ) as { userId: string; role: string; anonymousId?: string };
-      
+      if (await isTokenBlacklisted(token)) {
+        return next(new Error("Authentication error: Token revoked"));
+      }
+      const decoded = verifyAccessToken(token);
       socket.data.user = decoded;
       next();
-    } catch (err) {
+    } catch {
       return next(new Error("Authentication error: Invalid token"));
     }
   });

@@ -9,10 +9,10 @@ const socket_io_1 = require("socket.io");
 const redis_adapter_1 = require("@socket.io/redis-adapter");
 const redis_1 = require("../config/redis");
 const database_1 = require("../config/database");
-const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const logger_1 = __importDefault(require("../utils/logger"));
 const presence_1 = require("./presence");
 const firebase_1 = require("../services/firebase");
+const jwt_1 = require("../utils/jwt");
 function initSockets(server) {
     const allowedOrigins = (process.env.FRONTEND_URL || "http://localhost:3000")
         .split(",")
@@ -61,28 +61,38 @@ function initSockets(server) {
         logger_1.default.warn("Could not init Redis Adapter for Socket.IO", { error });
     }
     // Auth Middleware
-    exports.io.use((socket, next) => {
-        // 1. Try to get token from handshake headers or cookies
-        // Usually sent as cookie "accessToken" or auth header
-        const cookieHeader = socket.handshake.headers.cookie;
+    exports.io.use(async (socket, next) => {
+        // 1. Try handshake auth token first, then cookies (ventsafe-token or legacy accessToken)
         let token = null;
-        if (cookieHeader) {
-            const match = cookieHeader.match(/accessToken=([^;]+)/);
-            if (match)
-                token = match[1];
-        }
-        if (!token && socket.handshake.auth?.token) {
+        if (typeof socket.handshake.auth?.token === "string" && socket.handshake.auth.token) {
             token = socket.handshake.auth.token;
+        }
+        const cookieHeader = socket.handshake.headers.cookie;
+        if (!token && cookieHeader) {
+            const ventsafeMatch = cookieHeader.match(/(?:^|;\s*)ventsafe-token=([^;]+)/);
+            const legacyMatch = cookieHeader.match(/(?:^|;\s*)accessToken=([^;]+)/);
+            const raw = ventsafeMatch?.[1] || legacyMatch?.[1];
+            if (raw) {
+                try {
+                    token = decodeURIComponent(raw);
+                }
+                catch {
+                    token = raw;
+                }
+            }
         }
         if (!token) {
             return next(new Error("Authentication error: No token provided"));
         }
         try {
-            const decoded = jsonwebtoken_1.default.verify(token, process.env.JWT_SECRET || "default_secret");
+            if (await (0, jwt_1.isTokenBlacklisted)(token)) {
+                return next(new Error("Authentication error: Token revoked"));
+            }
+            const decoded = (0, jwt_1.verifyAccessToken)(token);
             socket.data.user = decoded;
             next();
         }
-        catch (err) {
+        catch {
             return next(new Error("Authentication error: Invalid token"));
         }
     });

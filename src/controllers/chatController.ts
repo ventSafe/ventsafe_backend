@@ -14,35 +14,64 @@ export const initializeSession = async (req: AuthRequest, res: Response): Promis
     const { userId, role } = req.user!;
     const { targetUserId } = req.body; // the person they want to chat with
 
-    if (!targetUserId) {
-      res.status(400).json({ error: "targetUserId is required" });
+    if (!targetUserId || typeof targetUserId !== "string" || !UUID_REGEX.test(targetUserId)) {
+      res.status(400).json({ error: "Valid targetUserId is required" });
       return;
     }
 
-    let studentId = "";
-    let counsellorId = "";
+    if (targetUserId === userId) {
+      res.status(400).json({ error: "Cannot start a chat session with yourself" });
+      return;
+    }
 
-    if (role === "student") {
-      studentId = userId;
-      counsellorId = targetUserId;
-      // Should ideally check if targetUserId is a counsellor and if followed etc.
-    } else if (role === "counselor") {
-      counsellorId = userId;
-      studentId = targetUserId;
-    } else {
+    if (role !== "student" && role !== "counselor") {
       res.status(403).json({ error: "Admins cannot chat" });
       return;
     }
 
-    // Upsert chat session
-    const checkRes = await pool.query(
+    const expectedTargetRole = role === "student" ? "counselor" : "student";
+    const targetRes = await pool.query<{ id: string; role: string; is_active: boolean }>(
+      `SELECT id, role, is_active FROM users WHERE id = $1`,
+      [targetUserId]
+    );
+    const targetUser = targetRes.rows[0];
+    if (!targetUser || !targetUser.is_active) {
+      res.status(404).json({ error: "Target user not found or inactive" });
+      return;
+    }
+    if (targetUser.role !== expectedTargetRole) {
+      res.status(400).json({ error: `Target user must be a ${expectedTargetRole}` });
+      return;
+    }
+
+    const studentId = role === "student" ? userId : targetUserId;
+    const counsellorId = role === "counselor" ? userId : targetUserId;
+
+    // Return existing chat session if already created
+    const checkRes = await pool.query<{ id: string; status: string }>(
       `SELECT id, status FROM chat_sessions WHERE student_id = $1 AND counsellor_id = $2`,
       [studentId, counsellorId]
     );
 
     if (checkRes.rows.length > 0) {
+      if (checkRes.rows[0].status === "blocked") {
+        res.status(403).json({ error: "This chat session has been blocked" });
+        return;
+      }
       res.json({ session: checkRes.rows[0] });
       return;
+    }
+
+    // Require students to follow a counsellor before initiating a brand-new session
+    if (role === "student") {
+      const followRes = await pool.query(
+        `SELECT 1 FROM follows WHERE follower_id = $1 AND following_id = $2`,
+        [studentId, counsellorId]
+      );
+      if (followRes.rows.length === 0) {
+        res.status(403).json({ error: "Please follow this counsellor before starting a chat" });
+        return;
+      }
     }
 
     const insertRes = await pool.query(
@@ -95,10 +124,34 @@ export const getChatHistory = async (req: AuthRequest, res: Response): Promise<v
 export const saveMessage = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const { userId: senderId } = req.user!;
-    const { sessionId, encryptedBlob, wrappedAesKeySender, wrappedAesKeyRecipient } = req.body;
+    const sessionId = req.params.sessionId || req.body.sessionId;
+    const { encryptedBlob, wrappedAesKeySender, wrappedAesKeyRecipient } = req.body;
 
-    if (!sessionId || !encryptedBlob || !wrappedAesKeySender || !wrappedAesKeyRecipient) {
+    if (!sessionId || !UUID_REGEX.test(sessionId)) {
+      res.status(400).json({ error: "Valid sessionId is required" });
+      return;
+    }
+
+    if (!encryptedBlob || !wrappedAesKeySender || !wrappedAesKeyRecipient) {
       res.status(400).json({ error: "Missing required message fields" });
+      return;
+    }
+
+    const sessionRes = await pool.query<{ student_id: string; counsellor_id: string; status: string }>(
+      `SELECT student_id, counsellor_id, status FROM chat_sessions WHERE id = $1`,
+      [sessionId]
+    );
+    const sessionRow = sessionRes.rows[0];
+    if (!sessionRow) {
+      res.status(404).json({ error: "Chat session not found" });
+      return;
+    }
+    if (sessionRow.student_id !== senderId && sessionRow.counsellor_id !== senderId) {
+      res.status(403).json({ error: "Not authorized to send messages in this session" });
+      return;
+    }
+    if (sessionRow.status === "blocked" || sessionRow.status === "archived") {
+      res.status(403).json({ error: `Cannot send messages in a ${sessionRow.status} session` });
       return;
     }
 
@@ -108,19 +161,14 @@ export const saveMessage = async (req: AuthRequest, res: Response): Promise<void
       [sessionId, senderId, encryptedBlob, wrappedAesKeySender, wrappedAesKeyRecipient]
     );
 
-    const sessionRes = await pool.query<{ student_id: string; counsellor_id: string }>(
-      `SELECT student_id, counsellor_id FROM chat_sessions WHERE id = $1`,
-      [sessionId]
-    );
-    const sessionRow = sessionRes.rows[0];
-    if (sessionRow) {
-      const receiverId =
-        sessionRow.student_id === senderId ? sessionRow.counsellor_id : sessionRow.student_id;
-      if (receiverId && io) {
-        const sockets = await io.in(`user:${receiverId}`).fetchSockets();
-        if (sockets.length === 0) {
-          void sendOfflineChatNotification(sessionId, senderId, receiverId);
-        }
+    await pool.query(`UPDATE chat_sessions SET updated_at = NOW() WHERE id = $1`, [sessionId]);
+
+    const receiverId =
+      sessionRow.student_id === senderId ? sessionRow.counsellor_id : sessionRow.student_id;
+    if (receiverId && io) {
+      const sockets = await io.in(`user:${receiverId}`).fetchSockets();
+      if (sockets.length === 0) {
+        void sendOfflineChatNotification(sessionId, senderId, receiverId);
       }
     }
 

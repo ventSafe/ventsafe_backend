@@ -30,11 +30,12 @@ async function getLatestMood(userId) {
     return { ...row, created_at: new Date(row.created_at).toISOString() };
 }
 async function getMoodHistory(userId, days = 14) {
+    const safeDays = Math.min(Math.max(Number.isFinite(days) ? Math.trunc(days) : 14, 1), 365);
     const rows = await (0, database_1.query)(`SELECT id, mood, intensity_score, notes, created_at
      FROM mood_entries
      WHERE user_id = $1
-       AND created_at >= NOW() - INTERVAL '${days} days'
-     ORDER BY created_at ASC`, [userId]);
+       AND created_at >= NOW() - make_interval(days => $2)
+     ORDER BY created_at ASC`, [userId, safeDays]);
     return rows.map((r) => ({ ...r, created_at: new Date(r.created_at).toISOString() }));
 }
 //# sourceMappingURL=moodService.js.map

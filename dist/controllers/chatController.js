@@ -16,30 +16,48 @@ const initializeSession = async (req, res) => {
     try {
         const { userId, role } = req.user;
         const { targetUserId } = req.body; // the person they want to chat with
-        if (!targetUserId) {
-            res.status(400).json({ error: "targetUserId is required" });
+        if (!targetUserId || typeof targetUserId !== "string" || !UUID_REGEX.test(targetUserId)) {
+            res.status(400).json({ error: "Valid targetUserId is required" });
             return;
         }
-        let studentId = "";
-        let counsellorId = "";
-        if (role === "student") {
-            studentId = userId;
-            counsellorId = targetUserId;
-            // Should ideally check if targetUserId is a counsellor and if followed etc.
+        if (targetUserId === userId) {
+            res.status(400).json({ error: "Cannot start a chat session with yourself" });
+            return;
         }
-        else if (role === "counselor") {
-            counsellorId = userId;
-            studentId = targetUserId;
-        }
-        else {
+        if (role !== "student" && role !== "counselor") {
             res.status(403).json({ error: "Admins cannot chat" });
             return;
         }
-        // Upsert chat session
+        const expectedTargetRole = role === "student" ? "counselor" : "student";
+        const targetRes = await database_1.default.query(`SELECT id, role, is_active FROM users WHERE id = $1`, [targetUserId]);
+        const targetUser = targetRes.rows[0];
+        if (!targetUser || !targetUser.is_active) {
+            res.status(404).json({ error: "Target user not found or inactive" });
+            return;
+        }
+        if (targetUser.role !== expectedTargetRole) {
+            res.status(400).json({ error: `Target user must be a ${expectedTargetRole}` });
+            return;
+        }
+        const studentId = role === "student" ? userId : targetUserId;
+        const counsellorId = role === "counselor" ? userId : targetUserId;
+        // Return existing chat session if already created
         const checkRes = await database_1.default.query(`SELECT id, status FROM chat_sessions WHERE student_id = $1 AND counsellor_id = $2`, [studentId, counsellorId]);
         if (checkRes.rows.length > 0) {
+            if (checkRes.rows[0].status === "blocked") {
+                res.status(403).json({ error: "This chat session has been blocked" });
+                return;
+            }
             res.json({ session: checkRes.rows[0] });
             return;
+        }
+        // Require students to follow a counsellor before initiating a brand-new session
+        if (role === "student") {
+            const followRes = await database_1.default.query(`SELECT 1 FROM follows WHERE follower_id = $1 AND following_id = $2`, [studentId, counsellorId]);
+            if (followRes.rows.length === 0) {
+                res.status(403).json({ error: "Please follow this counsellor before starting a chat" });
+                return;
+            }
         }
         const insertRes = await database_1.default.query(`INSERT INTO chat_sessions (student_id, counsellor_id) VALUES ($1, $2) RETURNING id, status`, [studentId, counsellorId]);
         res.status(201).json({ session: insertRes.rows[0] });
@@ -79,22 +97,38 @@ exports.getChatHistory = getChatHistory;
 const saveMessage = async (req, res) => {
     try {
         const { userId: senderId } = req.user;
-        const { sessionId, encryptedBlob, wrappedAesKeySender, wrappedAesKeyRecipient } = req.body;
-        if (!sessionId || !encryptedBlob || !wrappedAesKeySender || !wrappedAesKeyRecipient) {
+        const sessionId = req.params.sessionId || req.body.sessionId;
+        const { encryptedBlob, wrappedAesKeySender, wrappedAesKeyRecipient } = req.body;
+        if (!sessionId || !UUID_REGEX.test(sessionId)) {
+            res.status(400).json({ error: "Valid sessionId is required" });
+            return;
+        }
+        if (!encryptedBlob || !wrappedAesKeySender || !wrappedAesKeyRecipient) {
             res.status(400).json({ error: "Missing required message fields" });
+            return;
+        }
+        const sessionRes = await database_1.default.query(`SELECT student_id, counsellor_id, status FROM chat_sessions WHERE id = $1`, [sessionId]);
+        const sessionRow = sessionRes.rows[0];
+        if (!sessionRow) {
+            res.status(404).json({ error: "Chat session not found" });
+            return;
+        }
+        if (sessionRow.student_id !== senderId && sessionRow.counsellor_id !== senderId) {
+            res.status(403).json({ error: "Not authorized to send messages in this session" });
+            return;
+        }
+        if (sessionRow.status === "blocked" || sessionRow.status === "archived") {
+            res.status(403).json({ error: `Cannot send messages in a ${sessionRow.status} session` });
             return;
         }
         const insertRes = await database_1.default.query(`INSERT INTO chat_messages (session_id, sender_id, encrypted_blob, wrapped_aes_key_sender, wrapped_aes_key_recipient)
        VALUES ($1, $2, $3, $4, $5) RETURNING id, created_at`, [sessionId, senderId, encryptedBlob, wrappedAesKeySender, wrappedAesKeyRecipient]);
-        const sessionRes = await database_1.default.query(`SELECT student_id, counsellor_id FROM chat_sessions WHERE id = $1`, [sessionId]);
-        const sessionRow = sessionRes.rows[0];
-        if (sessionRow) {
-            const receiverId = sessionRow.student_id === senderId ? sessionRow.counsellor_id : sessionRow.student_id;
-            if (receiverId && sockets_1.io) {
-                const sockets = await sockets_1.io.in(`user:${receiverId}`).fetchSockets();
-                if (sockets.length === 0) {
-                    void (0, firebase_1.sendOfflineChatNotification)(sessionId, senderId, receiverId);
-                }
+        await database_1.default.query(`UPDATE chat_sessions SET updated_at = NOW() WHERE id = $1`, [sessionId]);
+        const receiverId = sessionRow.student_id === senderId ? sessionRow.counsellor_id : sessionRow.student_id;
+        if (receiverId && sockets_1.io) {
+            const sockets = await sockets_1.io.in(`user:${receiverId}`).fetchSockets();
+            if (sockets.length === 0) {
+                void (0, firebase_1.sendOfflineChatNotification)(sessionId, senderId, receiverId);
             }
         }
         res.status(201).json({ message: insertRes.rows[0] });
