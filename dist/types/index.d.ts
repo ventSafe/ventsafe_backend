@@ -370,6 +370,7 @@ export interface ResourceView {
     excerpt: string | null;
     category: ResourceCategory;
     is_pinned: boolean;
+    is_published: boolean;
     view_count: number;
     likes_count: number;
     dislikes_count: number;
@@ -384,6 +385,7 @@ export interface CreateResourcePayload {
     content: string;
     excerpt?: string;
     category: ResourceCategory;
+    is_published?: boolean;
 }
 export interface UpdateResourcePayload {
     title?: string;

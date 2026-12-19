@@ -17,7 +17,7 @@ const types_1 = require("../types");
 const logger_1 = __importDefault(require("../utils/logger"));
 // ─── Create Resource ──────────────────────────────────────────────────────────
 async function createResource(authorId, payload) {
-    const { title, content, excerpt, category } = payload;
+    const { title, content, excerpt, category, is_published = true } = payload;
     if (!title || title.trim().length < 3) {
         throw new types_1.AppError('Title must be at least 3 characters.', 400, 'TITLE_TOO_SHORT');
     }
@@ -31,10 +31,10 @@ async function createResource(authorId, payload) {
     if (!validCategories.includes(category)) {
         throw new types_1.AppError('Invalid category.', 400, 'INVALID_CATEGORY');
     }
-    const rows = await (0, database_1.query)(`INSERT INTO resources (author_id, title, content, excerpt, category)
-     VALUES ($1, $2, $3, $4, $5)
-     RETURNING id`, [authorId, title.trim(), content.trim(), excerpt?.trim() ?? null, category]);
-    logger_1.default.info('Resource created', { authorId, category });
+    const rows = await (0, database_1.query)(`INSERT INTO resources (author_id, title, content, excerpt, category, is_published)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     RETURNING id`, [authorId, title.trim(), content.trim(), excerpt?.trim() ?? null, category, is_published !== false]);
+    logger_1.default.info('Resource created', { authorId, category, isPublished: is_published !== false });
     return getResourceById(rows[0].id, authorId);
 }
 // ─── Get Resources (list) ─────────────────────────────────────────────────────
@@ -42,7 +42,7 @@ async function getResources(viewerUserId, filters) {
     const { category, search, page = 1, limit = 20 } = filters;
     const offset = (page - 1) * limit;
     const conditions = [
-        'r.is_published = TRUE',
+        '(r.is_published = TRUE OR r.author_id = $1)',
         `(r.author_id = $1 OR r.author_id IN (SELECT following_id FROM follows WHERE follower_id = $1))`
     ];
     const params = [viewerUserId];
@@ -66,6 +66,7 @@ async function getResources(viewerUserId, filters) {
        r.excerpt,
        r.category,
        r.is_pinned,
+       r.is_published,
        r.view_count,
        r.likes_count,
        r.dislikes_count,
@@ -85,6 +86,7 @@ async function getResources(viewerUserId, filters) {
     const resources = rows.map((r) => ({
         ...r,
         content: r.content, // full content included
+        is_published: Boolean(r.is_published),
         created_at: new Date(r.created_at).toISOString(),
         viewer_reaction: r.viewer_reaction ?? null,
     }));
@@ -99,6 +101,7 @@ async function getResourceById(resourceId, viewerUserId) {
        r.excerpt,
        r.category,
        r.is_pinned,
+       r.is_published,
        r.view_count,
        r.likes_count,
        r.dislikes_count,
@@ -112,19 +115,22 @@ async function getResourceById(resourceId, viewerUserId) {
      JOIN users u ON u.id = r.author_id
      LEFT JOIN counsellor_verifications cv
        ON cv.user_id = r.author_id AND cv.status = 'approved'
-     WHERE r.id = $1 AND r.is_published = TRUE`, [resourceId, viewerUserId]);
+     WHERE r.id = $1 AND (r.is_published = TRUE OR r.author_id = $2)`, [resourceId, viewerUserId]);
     if (!row)
         return null;
-    // Record view (upsert — only counts once per viewer)
-    await (0, database_1.query)(`INSERT INTO resource_views (resource_id, viewer_id)
-     VALUES ($1, $2)
-     ON CONFLICT (resource_id, viewer_id) DO NOTHING`, [resourceId, viewerUserId]);
-    // Update view count
-    await (0, database_1.query)(`UPDATE resources SET view_count = (
-       SELECT COUNT(*) FROM resource_views WHERE resource_id = $1
-     ) WHERE id = $1`, [resourceId]);
+    if (row.is_published) {
+        // Record view (upsert — only counts once per viewer on published articles)
+        await (0, database_1.query)(`INSERT INTO resource_views (resource_id, viewer_id)
+       VALUES ($1, $2)
+       ON CONFLICT (resource_id, viewer_id) DO NOTHING`, [resourceId, viewerUserId]);
+        // Update view count
+        await (0, database_1.query)(`UPDATE resources SET view_count = (
+         SELECT COUNT(*) FROM resource_views WHERE resource_id = $1
+       ) WHERE id = $1`, [resourceId]);
+    }
     return {
         ...row,
+        is_published: Boolean(row.is_published),
         created_at: new Date(row.created_at).toISOString(),
         viewer_reaction: row.viewer_reaction ?? null,
     };

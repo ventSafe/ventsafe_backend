@@ -84,11 +84,12 @@ export async function createResourceHandler(
         "FORBIDDEN",
       );
     }
-    const { title, content, excerpt, category } = req.body as {
+    const { title, content, excerpt, category, is_published } = req.body as {
       title: string;
       content: string;
       excerpt?: string;
       category: ResourceCategory;
+      is_published?: boolean;
     };
     if (!title || !content || !category) {
       throw new AppError(
@@ -102,6 +103,7 @@ export async function createResourceHandler(
       content,
       excerpt,
       category,
+      is_published,
     });
     sendSuccess(res, resource, "Resource created.", 201);
   } catch (err) {

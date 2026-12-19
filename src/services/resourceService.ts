@@ -15,7 +15,7 @@ export async function createResource(
   authorId: string,
   payload: CreateResourcePayload,
 ): Promise<ResourceView> {
-  const { title, content, excerpt, category } = payload;
+  const { title, content, excerpt, category, is_published = true } = payload;
 
   if (!title || title.trim().length < 3) {
     throw new AppError('Title must be at least 3 characters.', 400, 'TITLE_TOO_SHORT');
@@ -33,13 +33,13 @@ export async function createResource(
   }
 
   const rows = await query<{ id: string }>(
-    `INSERT INTO resources (author_id, title, content, excerpt, category)
-     VALUES ($1, $2, $3, $4, $5)
+    `INSERT INTO resources (author_id, title, content, excerpt, category, is_published)
+     VALUES ($1, $2, $3, $4, $5, $6)
      RETURNING id`,
-    [authorId, title.trim(), content.trim(), excerpt?.trim() ?? null, category],
+    [authorId, title.trim(), content.trim(), excerpt?.trim() ?? null, category, is_published !== false],
   );
 
-  logger.info('Resource created', { authorId, category });
+  logger.info('Resource created', { authorId, category, isPublished: is_published !== false });
   return getResourceById(rows[0].id, authorId) as Promise<ResourceView>;
 }
 
@@ -58,7 +58,7 @@ export async function getResources(
   const offset = (page - 1) * limit;
 
   const conditions: string[] = [
-    'r.is_published = TRUE',
+    '(r.is_published = TRUE OR r.author_id = $1)',
     `(r.author_id = $1 OR r.author_id IN (SELECT following_id FROM follows WHERE follower_id = $1))`
   ];
   const params: (string | number)[] = [viewerUserId];
@@ -92,6 +92,7 @@ export async function getResources(
        r.excerpt,
        r.category,
        r.is_pinned,
+       r.is_published,
        r.view_count,
        r.likes_count,
        r.dislikes_count,
@@ -114,6 +115,7 @@ export async function getResources(
   const resources = rows.map((r) => ({
     ...r,
     content: r.content, // full content included
+    is_published: Boolean(r.is_published),
     created_at: new Date(r.created_at).toISOString(),
     viewer_reaction: r.viewer_reaction ?? null,
   }));
@@ -135,6 +137,7 @@ export async function getResourceById(
        r.excerpt,
        r.category,
        r.is_pinned,
+       r.is_published,
        r.view_count,
        r.likes_count,
        r.dislikes_count,
@@ -148,29 +151,32 @@ export async function getResourceById(
      JOIN users u ON u.id = r.author_id
      LEFT JOIN counsellor_verifications cv
        ON cv.user_id = r.author_id AND cv.status = 'approved'
-     WHERE r.id = $1 AND r.is_published = TRUE`,
+     WHERE r.id = $1 AND (r.is_published = TRUE OR r.author_id = $2)`,
     [resourceId, viewerUserId],
   );
 
   if (!row) return null;
 
-  // Record view (upsert — only counts once per viewer)
-  await query(
-    `INSERT INTO resource_views (resource_id, viewer_id)
-     VALUES ($1, $2)
-     ON CONFLICT (resource_id, viewer_id) DO NOTHING`,
-    [resourceId, viewerUserId],
-  );
-  // Update view count
-  await query(
-    `UPDATE resources SET view_count = (
-       SELECT COUNT(*) FROM resource_views WHERE resource_id = $1
-     ) WHERE id = $1`,
-    [resourceId],
-  );
+  if (row.is_published) {
+    // Record view (upsert — only counts once per viewer on published articles)
+    await query(
+      `INSERT INTO resource_views (resource_id, viewer_id)
+       VALUES ($1, $2)
+       ON CONFLICT (resource_id, viewer_id) DO NOTHING`,
+      [resourceId, viewerUserId],
+    );
+    // Update view count
+    await query(
+      `UPDATE resources SET view_count = (
+         SELECT COUNT(*) FROM resource_views WHERE resource_id = $1
+       ) WHERE id = $1`,
+      [resourceId],
+    );
+  }
 
   return {
     ...row,
+    is_published: Boolean(row.is_published),
     created_at: new Date(row.created_at).toISOString(),
     viewer_reaction: row.viewer_reaction ?? null,
   };

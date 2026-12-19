@@ -57,7 +57,7 @@ async function createResourceHandler(req, res, next) {
         if (user.role !== "counselor") {
             throw new types_1.AppError("Only counsellors can create resources.", 403, "FORBIDDEN");
         }
-        const { title, content, excerpt, category } = req.body;
+        const { title, content, excerpt, category, is_published } = req.body;
         if (!title || !content || !category) {
             throw new types_1.AppError("Title, content and category are required.", 400, "MISSING_FIELDS");
         }
@@ -66,6 +66,7 @@ async function createResourceHandler(req, res, next) {
             content,
             excerpt,
             category,
+            is_published,
         });
         sendSuccess(res, resource, "Resource created.", 201);
     }
